@@ -1,0 +1,131 @@
+# Ripple99 Card Scanner — Free Asset Hosting Setup (Cloudflare R2 + Local Dev)
+
+Ripple99's client-side MTG Card Scanner (Option A) keeps `public/data/cards.min.json` untouched and stays **100% free (\$0/month)** by serving the lazy-loaded scanner binary shards (`~6–8 MB`) and quantized ONNX models (`~12–18 MB`) outside of Git and Cloudflare Pages' 25 MiB per-file limit.
+
+---
+
+## 1. Local Development (Zero Cloud Setup Required)
+
+When `VITE_SCANNER_ASSET_BASE_URL` is unset (the default), the app automatically loads scanner assets from:
+
+```text
+/scanner-data/  -->  public/scanner-data/  (git-ignored)
+```
+
+Place generated scanner files and ONNX models in `public/scanner-data/` (Phase 1's `npm run build:scanner` writes directly here):
+
+```text
+public/scanner-data/
+  scanner-manifest.json
+  scanner-printings.bin
+  scanner-art-vectors.bin
+  scanner-set-symbols.bin
+  models/
+    vision-encoder-int8.onnx
+    ocr-rec-int8.onnx
+    ocr-dict.txt
+  wasm/
+    ort-wasm-simd-threaded.wasm
+```
+
+---
+
+## 2. Production Hosting on Cloudflare R2 Free Tier (\$0/month)
+
+Cloudflare R2's free tier includes **10 GB storage**, **10 million Class B reads/month**, and **\$0 egress bandwidth** — ideal for static binary indexes cached in users' browsers via `IndexedDB` and `CacheStorage`.
+
+1. **Create an R2 Bucket:**
+   * Open **Cloudflare Dashboard → R2 Object Storage → Create bucket**.
+   * Name it e.g. `ripple99-scanner-assets` (Automatic location).
+2. **Enable Public Read Access:**
+   * Open the bucket's **Settings → Public access**.
+   * Either enable the managed **`r2.dev` subdomain** (`https://pub-<hash>.r2.dev` — already whitelisted in [`public/_headers`](./public/_headers)), **or** attach a custom domain (e.g. `scanner.yourdomain.com`, and add that origin to `connect-src` in `public/_headers`).
+3. **Configure Bucket CORS Policy:**
+   * Under **Settings → CORS Policy**, add:
+
+```json
+[
+  {
+    "AllowedOrigins": [
+      "https://ripple99.pages.dev",
+      "http://localhost:5173",
+      "http://127.0.0.1:5173"
+    ],
+    "AllowedMethods": ["GET", "HEAD"],
+    "AllowedHeaders": ["*"],
+    "ExposeHeaders": ["Content-Length", "ETag"],
+    "MaxAgeSeconds": 86400
+  }
+]
+```
+
+4. **Point Cloudflare Pages at Your R2 Bucket:**
+   * Go to **Cloudflare Pages → `ripple99` → Settings → Environment variables**.
+   * Add `VITE_SCANNER_ASSET_BASE_URL` = `https://pub-<your-hash>.r2.dev` (no trailing slash) for **Production** (and Preview if desired).
+   * Redeploy Cloudflare Pages.
+5. **Upload Headers (Recommended):**
+   * `scanner-manifest.json`: `Cache-Control: public, max-age=60, must-revalidate`
+   * All `.bin`, `.onnx`, `.txt`, `.wasm` files (requested with `?v=<hash>`): `Cache-Control: public, max-age=31536000, immutable`
+
+---
+
+## 3. Running Your 99.5% Real-World Physical Card Benchmark (Phase 6)
+
+To empirically verify **>= 99.5% accuracy (<= 1 error per 200 cards)** on your own physical Magic cards, Ripple99 includes an automated benchmark harness (`scripts/benchmark-scanner.ts`) that executes the **exact same CV geometry, lighting normalization, vision embedding, optional ONNX OCR, and exact-set disambiguator** used in the browser worker.
+
+1. **Scaffold the Git-Ignored Benchmark Folder:**
+   ```bash
+   npm run benchmark:scanner -- --init
+   ```
+   This creates `benchmark-photos/manifest.csv` (already ignored by `.gitignore`).
+
+2. **Collect ~200+ Real Phone Photos Across 6 Buckets:**
+   Place your phone photos inside `benchmark-photos/` and list each row in `manifest.csv` (`photo_path,expected_name,expected_set,expected_collector_number,condition_tag,expected_art_style,cropped`):
+   * `daylight` (~40 cards): bright indirect natural light
+   * `dim-lamp` (~40 cards): warm indoor / low-light room
+   * `glare-sleeves` (~40 cards): glossy dragon-shield / penny sleeves under overhead lights
+   * `alt-art` (~40 cards): borderless, showcase, extended art, retro frame, Secret Lair
+   * `multi-reprint` (~40 cards): multiple sets of *Sol Ring*, *Command Tower*, *Arcane Signet*, *Swords to Plowshares*, *Cultivate*
+   * `pre-2014-foil` (~30+ cards): old-border, white-border, foils, and MDFC front/back faces
+
+3. **Build Your Local Full Index & Run the Benchmark:**
+   ```bash
+   npm run build:scanner
+   npm run benchmark:scanner
+   ```
+   *(For a quick zero-photo self-test of the pipeline, run `npm run benchmark:scanner -- --synthetic-smoke`.)*
+
+4. **Inspect the Scorecard & Visual Failure Crops:**
+   The runner writes `benchmark-photos/report/scorecard.md` and `scorecard.json` with:
+   * **Card Name Accuracy** (target `>= 99.8%`)
+   * **Art Style Accuracy** (target `>= 99.5%`)
+   * **Exact Set Auto-Match & Top-3 1-Tap Coverage** (target `>= 99.5%`)
+   * **False Auto-Lock Rate** (target `<= 0.5%` — unsure printings should route to the 1-tap disambiguator rather than auto-locking the wrong set)
+   * **Latency (p50 / p95 / max ms)** and a **per-bucket table**
+   * For every miss, visual debug PNGs in `benchmark-photos/report/failures/`:
+     * `*-overlay.png`: detected 4-corner quad & guide frame on your photo
+     * `*-normalized.png`: exact rectified `360 × 504` CLAHE crop sent to vision
+     * `*-collector.png`: 2× upscaled inverted bottom-left collector-code crop sent to OCR
+
+---
+
+## 4. Upgrading to Quantized ONNX Vision & Mobile OCR (Tuning Loop)
+
+Out of the box, Ripple99 runs with its zero-dependency dual-region visual descriptor (`descriptor-dual-128d-v1`) + set-symbol & border disambiguators. To clear **>= 99.5%** across harsh glare, foils, and 100+ reprint staples:
+
+1. **Place Quantized ONNX Models & ORT WASM Runtime in `public/scanner-data/` (and your R2 bucket):**
+   * `models/vision-encoder-int8.onnx` — INT8 MobileCLIP / DINOv2-small image encoder (`1×3×224×224` NCHW Float32 input → embedding vector; automatically projected deterministically to 128-dim INT8).
+   * `models/ocr-rec-int8.onnx` + `models/ocr-dict.txt` — INT8 PP-OCRv4 mobile recognition model (`1×3×48×W` NCHW Float32 input → CTC logits) + line-delimited character dictionary.
+   * `wasm/ort-wasm-simd-threaded.wasm` (copied from `node_modules/onnxruntime-web/dist/` — note `vite.config.ts` uses `onnxruntime-web-use-extern-wasm` so this file is served lazily from R2 / `/scanner-data/wasm/` rather than bundled into Cloudflare Pages' 25 MiB limit).
+
+2. **Re-Embed the Artwork Index with Your ONNX Vision Model:**
+   ```bash
+   npm run build:scanner -- --onnx-model=public/scanner-data/models/vision-encoder-int8.onnx --model-id=mobileclip-s0-int8-v1
+   ```
+   The incremental disk cache automatically invalidates on `--model-id` changes and checkpoints every 500 artworks.
+
+3. **Iterate on Any Remaining Misses:**
+   * *Quad alignment misses (`*-overlay.png`):* Adjust edge thresholds in `src/scanner/cardGeometry.ts`.
+   * *Collector-code misreads (`*-collector.png`):* Adjust `CARD_TEXT_ROIS.collectorLine` padding or character-confusion weights in `src/scanner/ocrPostProcess.ts`.
+   * *False auto-locks (> 0.5%):* Tighten `autoLockScore` / `autoLockMargin` in `src/scanner/setDisambiguator.ts` so ambiguous vintage/reprint cards present the 1-tap disambiguator strip instead of guessing.
+   * Re-run `npm run benchmark:scanner -- --fail-below-target` until the gate prints **PASS**.

@@ -3,7 +3,7 @@ export interface RegisterServiceWorkerOptions {
   swUrl?: string;
 }
 
-const EXCLUDED_PATH_PREFIXES = ['/data/', '/api/', '/__/', '/cdn-cgi/'];
+const EXCLUDED_PATH_PREFIXES = ['/data/', '/scanner-data/', '/api/', '/__/', '/cdn-cgi/'];
 
 /**
  * Checks whether a resolved same-origin URL belongs to the offline app shell

@@ -144,3 +144,35 @@ Improvements to make deckbuilding metrics self-explanatory for all MTG players a
 * **Planned upgrades:**
   * **Toolbar Undo & Redo Buttons + Shortcuts:** Surface **Undo** / **Redo** buttons (with `Ctrl+Z` / `Cmd+Z` and `Ctrl+Shift+Z` / `Cmd+Shift+Z` / `Ctrl+Y` keyboard shortcuts when not focused in a text input) in the deck workspace and quick deck drawer, complete with descriptive action tooltips (e.g., *"Undo: Remove Sol Ring"* or *"Undo: Auto-Fill Basics"*).
   * **Per-Deck Snapshot / Action Stack:** Maintain an in-memory bounded history stack (e.g., last 30–50 mutations per active deck) covering mainboard/sideboard card changes, commander updates, role/target edits, and deck imports, automatically persisting the restored state cleanly through `IndexedDB` and cloud sync.
+
+---
+
+## 6. Milestone 5 — Deep Retention Moats, Community Showcase & Ongoing Growth
+
+Deferred growth & retention initiatives originally planned for **Milestone / Phase 5** (alongside the deferred Precon upgrade track from Stage 4), preserved here for future \$0 execution:
+
+### Edge-Cached "Explore Community Decks" Hub & `/u/@handle` Profiles
+* **Concept:** Turn existing `visibility === 'public'` cloud decks into a zero-read community discovery feed and shareable brewer profiles without threatening Firebase Spark's `50,000`/day read limit.
+* **How it works:**
+  * **Scheduled Static Edge Snapshot:** A GitHub Action runs every 6–12 hours to export `public` deck summaries (plus curated Precons and Creator Brews) into a static `public/data/public-decks.json` served directly from Cloudflare Pages CDN (`0` Firestore reads per visitor at any scale).
+  * **Public Hub & Creator Profiles:** Browseable community deck explorer filtered by Commander, theme, color identity, and budget, plus clean `/u/@handle` profile routes linking a builder's public lists.
+
+### Creator Showcase & Distraction-Free Presentation / OBS Mode
+* **Concept:** Give small and mid-sized Commander YouTubers (`1k–30k` subs) and SpellTable streamers a fast, ad-free studio mode purpose-built for reviewing viewer decks on stream or video.
+* **Planned upgrades:**
+  * **OBS / Presentation Layout:** Collapses editing clutter to foreground Commander portrait, hover card zoom, Mana Curve, Role gauges, and Ripple Chain highlights cleanly on a `16:9` canvas.
+  * **Creator Attribution & Custom Data Packs:** Feature approved creator builds inside the Community Hub with backlinks to their channel, paired with custom Ripple/Budget Swap breakdowns for their featured Commanders.
+
+### 48-Hour Commander Precon Upgrade Pipeline (`/precon/<set>-<name>-upgrade`)
+* **Concept:** Capture recurring 6–8 week set-release search waves cleanly (deferred from Stage 4's initial `/commander/*`, `/theme/*`, `/budget/*`, `/tools/*` rollout).
+* **How it works:** Within 24–48 hours of each Wizards precon decklist reveal, publish static upgrade guides featuring the official decklist, **10 recommended cuts**, **10 sub-\$15 Ripple upgrades**, an exportable PNG graphic, and a 1-click **"Open in Ripple99 Studio"** launch link.
+
+### Ongoing \$0 Distribution & Community Loops
+* **Data-Backed Research Posts:** Mine the `32,643`-card catalog for genuinely helpful tables (e.g., sub-\$0.50 hidden sacrifice/draw gems with low EDHREC usage, 3-MV rock curve math) and share complete breakdowns on `r/BudgetBrews`, `r/EDH`, `r/PauperEDH`, and Bluesky `#MTGCommander`.
+* **Engineering Writeups & Directory Listings:** Publish an architecture deep dive (`Show HN`, `r/webdev`, `r/reactjs`) covering `<25ms` SoA Web Worker search + `IndexedDB` + `3,800+` build-time SEO pages for `\$0/month`, and submit Ripple99 to `awesome-mtg` and Commander subreddit resource wikis.
+
+### Existing Milestone 5 Technical Modules *(Detailed Above)*
+* **"My Binder" Collection Tracker & *"What Commanders Can I Build Today?"*:** See [Section 3 — Running Owned-Card Collection Database](#running-owned-card-collection-database-my-binder).
+* **Zero-Server WebRTC Playtest / 4-Player Goldfish Rooms:** See [Section 3 — Interactive Deck Playtester & 4-Player Commander Game Simulator](#interactive-deck-playtester--4-player-commander-game-simulator).
+* **In-Browser Camera Card Scanner (`Tesseract.js`) & Method B Semantic Search (`Transformers.js`):** See [Section 1 — Method B](#method-b-local-semantic-embeddings-transformersjs--vector-search) and [Section 3 — Physical Card Scanner](#physical-card-scanner-in-browser-camera-ocr--visual-matching).
+

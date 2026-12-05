@@ -1,0 +1,79 @@
+name: Update Scanner Index (R2)
+
+on:
+  schedule:
+    - cron: '30 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-scanner-index
+  cancel-in-progress: false
+
+jobs:
+  update-scanner:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check R2 credentials configured
+        id: check_r2
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          if [ -n "$R2_ACCOUNT_ID" ] && [ -n "$R2_BUCKET_NAME" ] && [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "R2 secrets not configured yet; skipping scanner R2 publish."
+          fi
+
+      - name: Checkout repository
+        if: steps.check_r2.outputs.enabled == 'true'
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        if: steps.check_r2.outputs.enabled == 'true'
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+
+      - name: Restore scanner incremental vector cache
+        if: steps.check_r2.outputs.enabled == 'true'
+        uses: actions/cache@v5
+        with:
+          path: .cache
+          key: scanner-cache-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            scanner-cache-${{ runner.os }}-
+            scryfall-cache-${{ runner.os }}
+
+      - name: Install dependencies
+        if: steps.check_r2.outputs.enabled == 'true'
+        run: npm ci
+
+      - name: Build incremental scanner binary shards
+        if: steps.check_r2.outputs.enabled == 'true'
+        run: npm run build:scanner
+
+      - name: Upload scanner binary shards to Cloudflare R2
+        if: steps.check_r2.outputs.enabled == 'true'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          R2_BUCKET: ${{ secrets.R2_BUCKET_NAME }}
+        run: |
+          aws s3 cp public/scanner-data/scanner-printings.bin "s3://${R2_BUCKET}/scanner-printings.bin" \
+            --endpoint-url "$R2_ENDPOINT" --cache-control "public, max-age=31536000, immutable"
+          aws s3 cp public/scanner-data/scanner-art-vectors.bin "s3://${R2_BUCKET}/scanner-art-vectors.bin" \
+            --endpoint-url "$R2_ENDPOINT" --cache-control "public, max-age=31536000, immutable"
+          aws s3 cp public/scanner-data/scanner-set-symbols.bin "s3://${R2_BUCKET}/scanner-set-symbols.bin" \
+            --endpoint-url "$R2_ENDPOINT" --cache-control "public, max-age=31536000, immutable"
+          aws s3 cp public/scanner-data/scanner-manifest.json "s3://${R2_BUCKET}/scanner-manifest.json" \
+            --endpoint-url "$R2_ENDPOINT" --cache-control "public, max-age=60, must-revalidate"
