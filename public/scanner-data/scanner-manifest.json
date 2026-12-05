@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "version": "0a43976b96cc1c12",
+  "generatedAt": "2026-11-30T02:25:57.388Z",
+  "scryfallUpdatedAt": "2026-11-29T22:06:26.717+00:00",
+  "embedderModelId": "descriptor-dual-128d-v1",
+  "vectorDim": 128,
+  "setSymbolDim": 64,
+  "counts": {
+    "oracles": 34306,
+    "printings": 100604,
+    "artworks": 70668,
+    "setSymbols": 657
+  },
+  "files": {
+    "printings": {
+      "path": "scanner-printings.bin",
+      "sha256": "3815e1b88af77fa3a105bbd91f3878095c3670e76e7fa1d8d155d10697c4c70c",
+      "bytes": 6076241
+    },
+    "artVectors": {
+      "path": "scanner-art-vectors.bin",
+      "sha256": "d0e50a69cd04e06ef2aed570b271c387eccef9e4ed04abc25207109e4adcae71",
+      "bytes": 9681552
+    },
+    "setSymbols": {
+      "path": "scanner-set-symbols.bin",
+      "sha256": "8cabb014b138b2f0820c2c888fc0ae282c63934e0aacae20a5881d12fd1b6ce4",
+      "bytes": 44973
+    }
+  }
+}
