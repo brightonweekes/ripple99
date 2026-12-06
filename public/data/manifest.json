@@ -1,12 +1,12 @@
 {
-  "version": "a8b2e80e7bd910b8",
-  "generatedAt": "2026-12-04T05:06:57.101Z",
-  "scryfallUpdatedAt": "2026-12-03T22:02:06.520+00:00",
+  "version": "6c0cc505bb934cd3",
+  "generatedAt": "2026-12-06T13:11:58.239Z",
+  "scryfallUpdatedAt": "2026-12-06T10:02:03.063+00:00",
   "totalCards": 32652,
   "commanderCount": 3767,
-  "rawSizeBytes": 22585730,
-  "gzipSizeBytes": 5033870,
-  "brotliSizeBytes": 3064576,
+  "rawSizeBytes": 22585726,
+  "gzipSizeBytes": 5033281,
+  "brotliSizeBytes": 3064293,
   "roleCounts": {
     "ramp": 1908,
     "draw": 2196,
