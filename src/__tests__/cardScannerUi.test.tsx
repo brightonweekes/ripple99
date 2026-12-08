@@ -473,5 +473,28 @@ describe('Phase 5: Card Scanner UI, Lazy Entry Points & Workflow', () => {
       tone: 'rose',
       message: 'Scanner data unavailable — tap Retry',
     });
+
+    // Rapid mode coaching guides user to slide the next card in immediately after auto-save
+    expect(
+      getScannerCoachingState({
+        isWorkerReady: true,
+        cameraState: 'active',
+        captureMode: 'rapid',
+        activeResult: {
+          primary: makeCandidate(),
+          alternatives: [],
+          confidence: 0.99,
+          autoLocked: true,
+          needsSetDisambiguation: false,
+          framesAgreed: 1,
+          latencyMs: 32,
+        },
+        lastQuality: null,
+        isProcessingStatic: false,
+      }),
+    ).toEqual({
+      tone: 'emerald',
+      message: 'Saved! Slide next card into frame',
+    });
   });
 });

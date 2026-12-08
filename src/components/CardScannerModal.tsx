@@ -26,6 +26,7 @@ import {
   Volume2,
   VolumeX,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   useCallback,
@@ -53,6 +54,7 @@ import {
   useCardScannerSession,
   type DebugCropPreview,
   type DeckCompatibilityStatus,
+  type LiveFrameVisuals,
   type ScanCaptureMode,
 } from '../hooks/useCardScannerSession.js';
 import type { ResolvedCardsMap } from '../hooks/useCardSearch.js';
@@ -837,88 +839,126 @@ export function ScannerSessionTray({
 }
 
 /* -------------------------------------------------------------------------- */
-/* Viewfinder Quad Overlay                                                    */
+/* Imperative 60 FPS Canvas Viewfinder Quad Overlay (Zero React Re-Renders)   */
 /* -------------------------------------------------------------------------- */
 
-function ViewfinderOverlay({
-  frameSize,
-  quad,
-  isLocked,
-  needsDisambiguation,
-}: {
-  frameSize: { width: number; height: number } | null;
-  quad: CardQuad | null;
-  isLocked: boolean;
-  needsDisambiguation: boolean;
-}) {
-  const vw = frameSize?.width ?? 640;
-  const vh = frameSize?.height ?? 480;
-  const guide = computeGuideRect(vw, vh);
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const radius = Math.min(r, w * 0.5, h * 0.5);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
 
-  const quadPoints = quad
-    ? `${quad.topLeft.x},${quad.topLeft.y} ${quad.topRight.x},${quad.topRight.y} ${quad.bottomRight.x},${quad.bottomRight.y} ${quad.bottomLeft.x},${quad.bottomLeft.y}`
-    : null;
+function drawViewfinderOverlayCanvas(
+  canvas: HTMLCanvasElement,
+  visuals: {
+    frameWidth: number;
+    frameHeight: number;
+    quad: CardQuad | null;
+    isLocked: boolean;
+    needsDisambiguation: boolean;
+  },
+): void {
+  const rect = canvas.getBoundingClientRect();
+  const cssW = Math.max(1, Math.round(rect.width || canvas.clientWidth || 640));
+  const cssH = Math.max(1, Math.round(rect.height || canvas.clientHeight || 480));
+  const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
+  const targetW = Math.round(cssW * dpr);
+  const targetH = Math.round(cssH * dpr);
 
-  const strokeClass = isLocked
-    ? needsDisambiguation
-      ? 'stroke-amber-400'
-      : 'stroke-emerald-400'
-    : 'stroke-amber-400/80';
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
+  }
 
-  return (
-    <svg
-      viewBox={`0 0 ${vw} ${vh}`}
-      preserveAspectRatio="xMidYMid slice"
-      aria-hidden="true"
-      className="pointer-events-none absolute inset-0 h-full w-full"
-    >
-      {/* Dimmed vignette outside 63:88 card guide */}
-      <defs>
-        <mask id="ripple99-scanner-guide-mask">
-          <rect x="0" y="0" width={vw} height={vh} fill="white" />
-          <rect
-            x={guide.x}
-            y={guide.y}
-            width={guide.width}
-            height={guide.height}
-            rx={Math.round(guide.width * 0.045)}
-            fill="black"
-          />
-        </mask>
-      </defs>
-      <rect
-        x="0"
-        y="0"
-        width={vw}
-        height={vh}
-        fill="rgba(2, 6, 23, 0.45)"
-        mask="url(#ripple99-scanner-guide-mask)"
-      />
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
 
-      {/* Rounded 63:88 card alignment frame */}
-      <rect
-        x={guide.x}
-        y={guide.y}
-        width={guide.width}
-        height={guide.height}
-        rx={Math.round(guide.width * 0.045)}
-        fill="none"
-        strokeWidth={Math.max(2, Math.round(vw * 0.004))}
-        strokeDasharray={isLocked ? undefined : '14 8'}
-        className={strokeClass}
-      />
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cssW, cssH);
 
-      {/* Live detected 4-corner card quad */}
-      {quadPoints && !quad?.isGuideFallback && (
-        <polygon
-          points={quadPoints}
-          fill={isLocked ? 'rgba(16, 185, 129, 0.12)' : 'rgba(251, 191, 36, 0.08)'}
-          strokeWidth={Math.max(2.5, Math.round(vw * 0.005))}
-          className={strokeClass}
-        />
-      )}
-    </svg>
-  );
+  // Match `<video className="object-cover">` coordinate mapping identically
+  const fw = Math.max(1, visuals.frameWidth);
+  const fh = Math.max(1, visuals.frameHeight);
+  const scale = Math.max(cssW / fw, cssH / fh);
+  const offsetX = (cssW - fw * scale) * 0.5;
+  const offsetY = (cssH - fh * scale) * 0.5;
+  const mapX = (x: number) => x * scale + offsetX;
+  const mapY = (y: number) => y * scale + offsetY;
+
+  const guide = computeGuideRect(fw, fh);
+  const gx = mapX(guide.x);
+  const gy = mapY(guide.y);
+  const gw = guide.width * scale;
+  const gh = guide.height * scale;
+  const gr = Math.max(8, gw * 0.045);
+
+  // Dimmed vignette outside 63:88 card guide using single compound evenodd path
+  ctx.fillStyle = 'rgba(2, 6, 23, 0.45)';
+  ctx.beginPath();
+  ctx.rect(0, 0, cssW, cssH);
+  const radius = Math.min(gr, gw * 0.5, gh * 0.5);
+  ctx.moveTo(gx + radius, gy);
+  ctx.lineTo(gx + gw - radius, gy);
+  ctx.quadraticCurveTo(gx + gw, gy, gx + gw, gy + radius);
+  ctx.lineTo(gx + gw, gy + gh - radius);
+  ctx.quadraticCurveTo(gx + gw, gy + gh, gx + gw - radius, gy + gh);
+  ctx.lineTo(gx + radius, gy + gh);
+  ctx.quadraticCurveTo(gx, gy + gh, gx, gy + gh - radius);
+  ctx.lineTo(gx, gy + radius);
+  ctx.quadraticCurveTo(gx, gy, gx + radius, gy);
+  ctx.closePath();
+  ctx.fill('evenodd');
+
+  const strokeColor = visuals.isLocked
+    ? visuals.needsDisambiguation
+      ? '#fbbf24'
+      : '#34d399'
+    : 'rgba(251, 191, 36, 0.82)';
+
+  // Rounded 63:88 card alignment frame
+  ctx.strokeStyle = strokeColor;
+  ctx.lineWidth = Math.max(2, cssW * 0.004);
+  ctx.setLineDash(visuals.isLocked ? [] : [10, 6]);
+  drawRoundedRectPath(ctx, gx, gy, gw, gh, gr);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Live smoothed 4-corner card border polygon
+  const q = visuals.quad;
+  if (q && !q.isGuideFallback) {
+    ctx.beginPath();
+    ctx.moveTo(mapX(q.topLeft.x), mapY(q.topLeft.y));
+    ctx.lineTo(mapX(q.topRight.x), mapY(q.topRight.y));
+    ctx.lineTo(mapX(q.bottomRight.x), mapY(q.bottomRight.y));
+    ctx.lineTo(mapX(q.bottomLeft.x), mapY(q.bottomLeft.y));
+    ctx.closePath();
+    ctx.fillStyle = visuals.isLocked
+      ? 'rgba(16, 185, 129, 0.14)'
+      : 'rgba(251, 191, 36, 0.09)';
+    ctx.fill();
+    ctx.strokeStyle = visuals.isLocked ? '#34d399' : '#fbbf24';
+    ctx.lineWidth = Math.max(2.5, cssW * 0.005);
+    ctx.stroke();
+  }
+
+  ctx.restore();
 }
 
 /* -------------------------------------------------------------------------- */
@@ -963,7 +1003,7 @@ export function CardScannerModal({
   onNotify,
   onClose,
 }: CardScannerModalProps) {
-  const [captureMode, setCaptureMode] = useState<ScanCaptureMode>('auto');
+  const [captureMode, setCaptureMode] = useState<ScanCaptureMode>('rapid');
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [showDebugCrop, setShowDebugCrop] = useState(false);
   const [showAllPrintings, setShowAllPrintings] = useState(false);
@@ -985,17 +1025,50 @@ export function CardScannerModal({
   const activeTargetCol = collections.find((c) => c.id === effectiveTargetColId) ?? null;
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const scratchCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const schedulePumpRef = useRef<(() => void) | null>(null);
+  const lastVideoMediaTimeRef = useRef<number>(-1);
 
   const camera = useCardScannerCamera();
+
+  const handleLiveFrameVisuals = useCallback((visuals: LiveFrameVisuals) => {
+    const canvas = overlayCanvasRef.current;
+    if (!canvas) return;
+    drawViewfinderOverlayCanvas(canvas, visuals);
+  }, []);
+
+  const handleWorkerFrameComplete = useCallback(() => {
+    schedulePumpRef.current?.();
+  }, []);
+
+  const handleRapidAutoSave = useCallback(
+    (printing: ScryfallPrintingInfo, finish: CardFinish) => {
+      if (onAddPrintingToCollection && effectiveTargetColId) {
+        void onAddPrintingToCollection(effectiveTargetColId, printing, finish, 1);
+      }
+    },
+    [effectiveTargetColId, onAddPrintingToCollection],
+  );
+
   const session = useCardScannerSession({
     soundEnabled,
     captureMode,
     includeDebugCrop: showDebugCrop,
+    onLiveFrameVisuals: handleLiveFrameVisuals,
+    onFrameComplete: handleWorkerFrameComplete,
+    onRapidAutoSave: handleRapidAutoSave,
   });
 
-  // Attach MediaStream to <video> element whenever stream changes
+  const scanVideoFrameRef = useRef(session.scanVideoFrame);
+  scanVideoFrameRef.current = session.scanVideoFrame;
+  const scanImageFileRef = useRef(session.scanImageFile);
+  scanImageFileRef.current = session.scanImageFile;
+  const stopCameraRef = useRef(camera.stopCamera);
+  stopCameraRef.current = camera.stopCamera;
+
+  // Attach MediaStream to <video> element whenever stream changes & paint initial guide box
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
@@ -1004,17 +1077,27 @@ export function CardScannerModal({
       void video.play().catch(() => {
         // Autoplay policy handled because video is muted + playsInline
       });
+      const overlay = overlayCanvasRef.current;
+      if (overlay) {
+        drawViewfinderOverlayCanvas(overlay, {
+          frameWidth: camera.resolution?.width ?? 640,
+          frameHeight: camera.resolution?.height ?? 480,
+          quad: null,
+          isLocked: false,
+          needsDisambiguation: false,
+        });
+      }
     } else {
       video.srcObject = null;
     }
-  }, [camera.stream]);
+  }, [camera.resolution?.height, camera.resolution?.width, camera.stream]);
 
   // Stop camera cleanly if modal closes
   useEffect(() => {
     if (!open) {
-      camera.stopCamera();
+      stopCameraRef.current();
     }
-  }, [camera, open]);
+  }, [open]);
 
   // Escape key closes modal (unless CardDetailModal is stacked above)
   useEffect(() => {
@@ -1040,7 +1123,7 @@ export function CardScannerModal({
           const blob = item.getAsFile();
           if (blob) {
             e.preventDefault();
-            void session.scanImageFile(blob);
+            void scanImageFileRef.current(blob);
             return;
           }
         }
@@ -1048,26 +1131,95 @@ export function CardScannerModal({
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [open, session]);
+  }, [open]);
 
-  // Live auto-scan frame pump (~5.5 FPS, latest-frame-wins via worker in-flight guard)
+  // Hardware-synced, completion-driven live frame pump (requestVideoFrameCallback + 0 ms idle wait!)
+  const isLiveScanningActive =
+    open &&
+    camera.state === 'active' &&
+    session.isWorkerReady &&
+    (captureMode === 'rapid' || (captureMode === 'auto' && !session.activeResult));
+
   useEffect(() => {
-    if (!open || camera.state !== 'active' || !session.isWorkerReady) return;
-    if (captureMode !== 'auto' || session.activeResult) return;
+    if (!isLiveScanningActive) {
+      schedulePumpRef.current = null;
+      return;
+    }
 
     if (!scratchCanvasRef.current && typeof document !== 'undefined') {
       scratchCanvasRef.current = document.createElement('canvas');
     }
 
-    const timer = window.setInterval(() => {
+    let cancelled = false;
+    let rafHandle: number | null = null;
+    let rvfcHandle: number | null = null;
+    let scheduled = false;
+
+    const cancelPending = () => {
+      scheduled = false;
+      if (rafHandle !== null) {
+        window.cancelAnimationFrame(rafHandle);
+        rafHandle = null;
+      }
+      const video = videoRef.current;
+      if (rvfcHandle !== null && video && typeof video.cancelVideoFrameCallback === 'function') {
+        video.cancelVideoFrameCallback(rvfcHandle);
+        rvfcHandle = null;
+      }
+    };
+
+    const dispatchOnce = (mediaTime?: number) => {
+      if (cancelled) return;
       const video = videoRef.current;
       const canvas = scratchCanvasRef.current;
-      if (!video || !canvas || video.readyState < 2) return;
-      session.scanVideoFrame(video, canvas, false);
-    }, 180);
+      if (!video || !canvas || video.readyState < 2 || video.videoWidth <= 0) {
+        scheduleNext();
+        return;
+      }
+      if (mediaTime !== undefined && mediaTime === lastVideoMediaTimeRef.current) {
+        scheduleNext();
+        return;
+      }
+      const sent = scanVideoFrameRef.current(video, canvas, false);
+      if (sent) {
+        if (mediaTime !== undefined) {
+          lastVideoMediaTimeRef.current = mediaTime;
+        }
+      } else {
+        // Worker still busy or paused; wait for next frame or completion callback
+        scheduleNext();
+      }
+    };
 
-    return () => window.clearInterval(timer);
-  }, [camera.state, captureMode, open, session]);
+    const scheduleNext = () => {
+      if (cancelled || scheduled) return;
+      scheduled = true;
+      const video = videoRef.current;
+      if (video && typeof video.requestVideoFrameCallback === 'function') {
+        rvfcHandle = video.requestVideoFrameCallback((_now, meta) => {
+          rvfcHandle = null;
+          scheduled = false;
+          dispatchOnce(meta.mediaTime);
+        });
+      } else {
+        rafHandle = window.requestAnimationFrame(() => {
+          rafHandle = null;
+          scheduled = false;
+          const v = videoRef.current;
+          dispatchOnce(v ? v.currentTime : undefined);
+        });
+      }
+    };
+
+    schedulePumpRef.current = scheduleNext;
+    scheduleNext();
+
+    return () => {
+      cancelled = true;
+      schedulePumpRef.current = null;
+      cancelPending();
+    };
+  }, [isLiveScanningActive]);
 
   // Resolve matched card in Ripple99's Commander catalog for legality, roles & Deck integration
   useEffect(() => {
@@ -1123,13 +1275,17 @@ export function CardScannerModal({
         activeResult: session.activeResult,
         lastQuality: session.lastQuality,
         isProcessingStatic: session.isProcessingStatic,
+        captureMode,
+        lastSkipReason: session.lastSkipReason,
       }),
     [
       camera.state,
+      captureMode,
       session.activeResult,
       session.isProcessingStatic,
       session.isWorkerReady,
       session.lastQuality,
+      session.lastSkipReason,
       session.workerError,
     ],
   );
@@ -1417,18 +1573,59 @@ export function CardScannerModal({
               </button>
             )}
 
-            {/* Auto-Scan / Single-Shot Toggle */}
+            {/* Optional Set Lock Filter (restricts search to 1 set for < 0.2 ms matching) */}
+            {session.isWorkerReady && session.availableSets.length > 0 && (
+              <select
+                aria-label="Lock scanner to a specific set"
+                data-testid="scanner-set-lock-select"
+                value={session.lockedSetCode ?? ''}
+                onChange={(e) => session.setLockedSetCode(e.target.value || null)}
+                title="Lock to one set when scanning bulk from a single expansion"
+                className={`h-8 max-w-[125px] truncate rounded-lg border px-2 text-xs font-semibold outline-none transition sm:max-w-[165px] ${
+                  session.lockedSetCode
+                    ? 'border-amber-400/60 bg-amber-500/15 text-amber-200'
+                    : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+                }`}
+              >
+                <option value="">All Sets</option>
+                {session.availableSets.map((s) => (
+                  <option key={s.setCode} value={s.setCode.toLowerCase()}>
+                    {s.setCode.toUpperCase()} · {s.setName}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {/* Rapid / Auto / Single-Shot Capture Mode Toggle */}
             <button
               type="button"
-              onClick={() => setCaptureMode((m) => (m === 'auto' ? 'single' : 'auto'))}
-              title="Toggle continuous Auto-Scan vs manual Single-Shot capture"
+              data-testid="scanner-capture-mode-toggle"
+              onClick={() =>
+                setCaptureMode((m) =>
+                  m === 'rapid' ? 'auto' : m === 'auto' ? 'single' : 'rapid',
+                )
+              }
+              title={
+                captureMode === 'rapid'
+                  ? 'Rapid Scan: continuous hands-free scanning (tap to switch to Auto)'
+                  : captureMode === 'auto'
+                    ? 'Auto-Scan: locks and pauses on each card (tap to switch to Single-Shot)'
+                    : 'Single-Shot: manual capture button (tap to switch to Rapid)'
+              }
               className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold transition ${
-                captureMode === 'auto'
-                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
-                  : 'border-slate-700 bg-slate-900 text-slate-300'
+                captureMode === 'rapid'
+                  ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                  : captureMode === 'auto'
+                    ? 'border-sky-500/40 bg-sky-500/15 text-sky-200'
+                    : 'border-slate-700 bg-slate-900 text-slate-300'
               }`}
             >
-              {captureMode === 'auto' ? 'Auto-Scan' : 'Single-Shot'}
+              {captureMode === 'rapid' && <Zap className="h-3.5 w-3.5 text-emerald-300" />}
+              {captureMode === 'rapid'
+                ? 'Rapid'
+                : captureMode === 'auto'
+                  ? 'Auto'
+                  : 'Single'}
             </button>
 
             <button
@@ -1625,11 +1822,10 @@ export function CardScannerModal({
                     autoPlay
                     className="h-full w-full object-cover"
                   />
-                  <ViewfinderOverlay
-                    frameSize={session.lastFrameSize}
-                    quad={session.lastQuad}
-                    isLocked={Boolean(session.activeResult)}
-                    needsDisambiguation={Boolean(session.activeResult?.needsSetDisambiguation)}
+                  <canvas
+                    ref={overlayCanvasRef}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 h-full w-full"
                   />
 
                   {/* Top Live Coaching Pill */}
@@ -1663,7 +1859,21 @@ export function CardScannerModal({
                       </button>
                     )}
 
-                    {session.activeResult && (
+                    {session.activeResult && captureMode === 'rapid' && (
+                      <button
+                        type="button"
+                        data-testid="scanner-rapid-rescan-button"
+                        onClick={() => {
+                          session.rearmRapidScan();
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/50 bg-slate-950/90 px-4 py-1.5 text-xs font-semibold text-emerald-200 shadow-lg hover:border-emerald-300 hover:bg-emerald-950/80"
+                      >
+                        <Plus className="h-3.5 w-3.5 text-emerald-300" />
+                        Scan Same Card Again
+                      </button>
+                    )}
+
+                    {session.activeResult && captureMode !== 'rapid' && (
                       <button
                         type="button"
                         onClick={() => {

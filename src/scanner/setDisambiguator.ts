@@ -70,6 +70,8 @@ export interface FrameRecognitionSignals {
   collectorOcrConfidence?: number;
   /** Optional OCR text read from the bottom-center copyright line. */
   copyrightOcrText?: string | null;
+  /** Optional lowercase set code when user enabled Set Lock (e.g. `'cmm'`, `'fdn'`). */
+  lockedSetCode?: string | null;
 }
 
 export interface SingleFrameResolution {
@@ -78,6 +80,8 @@ export interface SingleFrameResolution {
   cardArtConfidence: number;
   exactPrintingConfidence: number;
   printingMargin: number;
+  /** Cosine margin between #1 and #2 artwork vector hits (used by adaptive fast-lock). */
+  artMargin?: number;
 }
 
 /**
@@ -348,6 +352,17 @@ export function resolveCardAndPrinting(
     ];
   }
 
+  // Optional Set Lock filter: constrain candidate printings strictly to the locked set when present
+  const lockedSetLower = signals.lockedSetCode?.trim().toLowerCase() || null;
+  if (lockedSetLower) {
+    const inLockedSet = candidatePrintings.filter(
+      (pIdx) => printingsIndex.sets[printingsIndex.setIdx[pIdx]!]?.setCode.toLowerCase() === lockedSetLower,
+    );
+    if (inLockedSet.length > 0) {
+      candidatePrintings = inLockedSet;
+    }
+  }
+
   // Parse bottom collector/copyright OCR cues once
   const combinedBottomText = [signals.collectorOcrText ?? '', signals.copyrightOcrText ?? '']
     .join(' ')
@@ -356,7 +371,7 @@ export function resolveCardAndPrinting(
     ? parseCollectorLineTokens(combinedBottomText)
     : null;
 
-  // Fast-path Layer 1: Only 1 paper printing exists for this card + art style!
+  // Fast-path Layer 1: Only 1 paper printing exists for this card + art style (or within locked set)!
   if (candidatePrintings.length === 1) {
     const onlyIdx = candidatePrintings[0]!;
     const primary = buildPrintingCandidate(printingsIndex, onlyIdx, {
@@ -372,6 +387,7 @@ export function resolveCardAndPrinting(
       cardArtConfidence,
       exactPrintingConfidence: primary.score,
       printingMargin: 1,
+      artMargin: signals.artworkSearch.margin,
     };
   }
 
@@ -494,6 +510,7 @@ export function resolveCardAndPrinting(
     cardArtConfidence,
     exactPrintingConfidence: primary.score,
     printingMargin,
+    artMargin: signals.artworkSearch.margin,
   };
 }
 
@@ -504,6 +521,12 @@ export interface ConsensusConfig {
   autoLockMinMargin: number;
   cardDisambiguateThreshold: number;
   staleWindowMs: number;
+  /** Opt-in 1-frame instant lock for settled high-confidence neural Vision frames. */
+  enableInstantLock?: boolean;
+  /** Minimum artwork cosine similarity for 1-frame instant lock (default `0.92`). */
+  instantLockArtScore?: number;
+  /** Minimum #1 vs #2 artwork margin for 1-frame instant lock (default `0.14`). */
+  instantLockArtMargin?: number;
 }
 
 export const DEFAULT_CONSENSUS_CONFIG: ConsensusConfig = {
@@ -513,6 +536,9 @@ export const DEFAULT_CONSENSUS_CONFIG: ConsensusConfig = {
   autoLockMinMargin: 0.08,
   cardDisambiguateThreshold: 0.74,
   staleWindowMs: 2500,
+  enableInstantLock: false,
+  instantLockArtScore: 0.92,
+  instantLockArtMargin: 0.14,
 };
 
 interface ConsensusFrameRecord {
@@ -523,15 +549,19 @@ interface ConsensusFrameRecord {
 /**
  * Sliding-window multi-frame temporal consensus tracker.
  *
- * Requires `requiredFrames` (default `3`) agreeing frames within the last `windowSize` (default `5`)
- * frames to lock a card—so a single glared or blurry outlier frame is harmlessly outvoted.
+ * Defaults to `requiredFrames = 3` (immune to single-frame glare outliers), with optional
+ * 1-frame instant lock & 2-frame fast consensus for settled ONNX neural Vision sessions.
  */
 export class TemporalConsensusTracker {
   private readonly frames: ConsensusFrameRecord[] = [];
-  private readonly cfg: ConsensusConfig;
+  private cfg: ConsensusConfig;
 
   constructor(config: Partial<ConsensusConfig> = {}) {
     this.cfg = { ...DEFAULT_CONSENSUS_CONFIG, ...config };
+  }
+
+  updateConfig(config: Partial<ConsensusConfig>): void {
+    this.cfg = { ...this.cfg, ...config };
   }
 
   reset(): void {
@@ -552,6 +582,7 @@ export class TemporalConsensusTracker {
     latencyMs: number,
     nowMs = Date.now(),
     isStaticSingleImage = false,
+    options?: { hasStrongQuad?: boolean },
   ): ScannedPrintingResult | null {
     if (isStaticSingleImage) {
       const autoLocked =
@@ -566,6 +597,35 @@ export class TemporalConsensusTracker {
         framesAgreed: 1,
         latencyMs,
       };
+    }
+
+    // Optional 1-frame instant lock for overwhelming settled neural Vision matches
+    if (this.cfg.enableInstantLock && options?.hasStrongQuad !== false) {
+      const minArtScore = this.cfg.instantLockArtScore ?? 0.92;
+      const minArtMargin = this.cfg.instantLockArtMargin ?? 0.14;
+      const isUnique =
+        resolution.primary.matchMethod === 'unique-printing' &&
+        resolution.alternatives.length === 0;
+      const isStrongCollector =
+        resolution.primary.matchMethod === 'collector-code-ocr' &&
+        resolution.exactPrintingConfidence >= this.cfg.autoLockThreshold &&
+        resolution.printingMargin >= Math.max(this.cfg.autoLockMinMargin, 0.1);
+
+      if (
+        resolution.primary.artScore >= minArtScore &&
+        (resolution.artMargin ?? 0) >= minArtMargin &&
+        (isUnique || isStrongCollector)
+      ) {
+        return {
+          primary: resolution.primary,
+          alternatives: resolution.alternatives,
+          confidence: resolution.exactPrintingConfidence,
+          autoLocked: true,
+          needsSetDisambiguation: false,
+          framesAgreed: 1,
+          latencyMs,
+        };
+      }
     }
 
     // Prune stale frames if the user put the card down and picked up another

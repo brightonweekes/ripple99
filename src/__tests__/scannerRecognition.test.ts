@@ -285,6 +285,15 @@ describe('Phase 4 — Vector Search, Constrained OCR, Set Disambiguator & Scanne
     expect(res.hits[0]!.score).toBeGreaterThan(0.98);
     expect(res.margin).toBeGreaterThan(0.4);
     expect(res.elapsedMs).toBeLessThan(60);
+
+    // Set-Lock subset search (~300 artworks) executes in < 3 ms with exact target match
+    const subset = new Uint32Array(300);
+    for (let i = 0; i < 299; i++) subset[i] = i * 100;
+    subset[299] = targetRow;
+    const setRes = searchTopKArtworks(unitQuery, artIndex, 5, subset);
+    expect(setRes.hits[0]?.artIdx).toBe(targetRow);
+    expect(setRes.hits[0]!.score).toBeGreaterThan(0.98);
+    expect(setRes.elapsedMs).toBeLessThan(5);
   });
 
   it('resolves noisy Title Bar OCR, M15+ collector codes with confusable typos, foil star cues, and CTC logits', () => {

@@ -26,15 +26,27 @@ import type {
   ScryfallPrintingInfo,
 } from '../types/scanner.js';
 import type {
+  ScannerFrameSkipReason,
+  ScannerSetOption,
   ScannerWorkerRequest,
   ScannerWorkerResponse,
 } from '../workers/scannerWorker.js';
 import {
+  canUseOffscreenBitmapCapture,
   captureVideoFrameToRgba,
   decodeImageBlobToRgba,
 } from './useCardScanner.js';
 
-export type ScanCaptureMode = 'auto' | 'single';
+export type ScanCaptureMode = 'rapid' | 'auto' | 'single';
+
+export interface LiveFrameVisuals {
+  frameWidth: number;
+  frameHeight: number;
+  quad: CardQuad;
+  isLocked: boolean;
+  needsDisambiguation: boolean;
+  skipReason?: ScannerFrameSkipReason;
+}
 
 export interface DeckCompatibilityStatus {
   commanderLegal: boolean;
@@ -250,6 +262,8 @@ export function getScannerCoachingState(args: {
   activeResult: ScannedPrintingResult | null;
   lastQuality: FrameQualityMetrics | null;
   isProcessingStatic: boolean;
+  captureMode?: ScanCaptureMode;
+  lastSkipReason?: ScannerFrameSkipReason | null;
 }): {
   tone: 'neutral' | 'amber' | 'emerald' | 'rose';
   message: string;
@@ -264,6 +278,12 @@ export function getScannerCoachingState(args: {
     return { tone: 'neutral', message: 'Loading offline card index...' };
   }
   if (args.activeResult) {
+    if (args.captureMode === 'rapid') {
+      if (args.activeResult.needsSetDisambiguation) {
+        return { tone: 'amber', message: 'Saved — tap set badge to adjust, or slide next card' };
+      }
+      return { tone: 'emerald', message: 'Saved! Slide next card into frame' };
+    }
     if (args.activeResult.needsSetDisambiguation) {
       return { tone: 'amber', message: 'Card matched — confirm exact set' };
     }
@@ -281,7 +301,7 @@ export function getScannerCoachingState(args: {
   if (args.lastQuality.hint === 'reduce-glare') {
     return { tone: 'amber', message: 'Tilt slightly to reduce glare' };
   }
-  if (args.lastQuality.hint === 'hold-steady') {
+  if (args.lastQuality.hint === 'hold-steady' || args.lastSkipReason === 'motion') {
     return { tone: 'amber', message: 'Hold steady to sharpen' };
   }
   return { tone: 'neutral', message: 'Align card in frame' };
@@ -328,6 +348,19 @@ export function playScannerFeedbackCue(enabled: boolean): void {
   }
 }
 
+function toTransferableArrayBuffer(data: Uint8Array | Uint8ClampedArray): ArrayBuffer {
+  if (
+    data.buffer instanceof ArrayBuffer &&
+    data.byteOffset === 0 &&
+    data.byteLength === data.buffer.byteLength
+  ) {
+    return data.buffer;
+  }
+  const copy = new Uint8Array(data.byteLength);
+  copy.set(data);
+  return copy.buffer;
+}
+
 function rgbaBufferToDataUrl(
   buffer: ArrayBuffer,
   width: number,
@@ -353,6 +386,12 @@ export interface UseCardScannerSessionOptions {
   soundEnabled: boolean;
   captureMode: ScanCaptureMode;
   includeDebugCrop: boolean;
+  /** Imperative callback for 60 FPS canvas quad overlay updates (zero React re-renders per frame). */
+  onLiveFrameVisuals?: (visuals: LiveFrameVisuals) => void;
+  /** Completion callback invoked immediately when the worker finishes a frame for 0 ms pipelining. */
+  onFrameComplete?: () => void;
+  /** Optional callback fired when Rapid Scan auto-saves a newly locked printing. */
+  onRapidAutoSave?: (printing: ScryfallPrintingInfo, finish: CardFinish) => void;
 }
 
 export interface UseCardScannerSessionReturn {
@@ -362,7 +401,11 @@ export interface UseCardScannerSessionReturn {
   manifest: ScannerManifest | null;
   onnxVisionEnabled: boolean;
   onnxOcrEnabled: boolean;
+  availableSets: ScannerSetOption[];
+  lockedSetCode: string | null;
+  setLockedSetCode: (setCode: string | null) => void;
   lastQuality: FrameQualityMetrics | null;
+  lastSkipReason: ScannerFrameSkipReason | null;
   lastQuad: CardQuad | null;
   lastFrameSize: { width: number; height: number } | null;
   lastLatencyMs: number | null;
@@ -384,14 +427,15 @@ export interface UseCardScannerSessionReturn {
   setSelectedFinish: (finish: CardFinish) => void;
   loadAllPrintings: () => Promise<void>;
   resetScan: () => void;
+  rearmRapidScan: () => void;
   saveCurrentToSession: (options?: { alsoSaveToCollection?: boolean }) => Promise<ScanHistoryRecord | null>;
   updateHistoryQuantity: (id: string, nextQty: number) => Promise<void>;
   clearHistory: () => Promise<void>;
 }
 
 /**
- * Orchestrates the Phase 4 Scanner Web Worker, Phase 2 live Scryfall pricing cache,
- * multi-printing switcher, and Dexie `scanHistory` persistence for `CardScannerModal`.
+ * Orchestrates the Scanner Web Worker, live Scryfall pricing cache, Set Lock filtering,
+ * Rapid continuous scanning, multi-printing switcher, and Dexie `scanHistory` persistence.
  */
 export function useCardScannerSession(
   options: UseCardScannerSessionOptions,
@@ -404,8 +448,11 @@ export function useCardScannerSession(
   const [manifest, setManifest] = useState<ScannerManifest | null>(null);
   const [onnxVisionEnabled, setOnnxVisionEnabled] = useState(false);
   const [onnxOcrEnabled, setOnnxOcrEnabled] = useState(false);
+  const [availableSets, setAvailableSets] = useState<ScannerSetOption[]>([]);
+  const [lockedSetCode, setLockedSetCodeState] = useState<string | null>(null);
 
   const [lastQuality, setLastQuality] = useState<FrameQualityMetrics | null>(null);
+  const [lastSkipReason, setLastSkipReason] = useState<ScannerFrameSkipReason | null>(null);
   const [lastQuad, setLastQuad] = useState<CardQuad | null>(null);
   const [lastFrameSize, setLastFrameSize] = useState<{ width: number; height: number } | null>(null);
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
@@ -435,6 +482,16 @@ export function useCardScannerSession(
   captureModeRef.current = options.captureMode;
   const includeDebugCropRef = useRef(options.includeDebugCrop);
   includeDebugCropRef.current = options.includeDebugCrop;
+  const onLiveFrameVisualsRef = useRef(options.onLiveFrameVisuals);
+  onLiveFrameVisualsRef.current = options.onLiveFrameVisuals;
+  const onFrameCompleteRef = useRef(options.onFrameComplete);
+  onFrameCompleteRef.current = options.onFrameComplete;
+  const onRapidAutoSaveRef = useRef(options.onRapidAutoSave);
+  onRapidAutoSaveRef.current = options.onRapidAutoSave;
+  const lastFrameSizeRef = useRef<{ width: number; height: number } | null>(null);
+  const lastQualityHintRef = useRef<FrameQualityMetrics['hint'] | null>(null);
+  const lastSkipReasonRef = useRef<ScannerFrameSkipReason | null>(null);
+  const lastLatencyEmitMsRef = useRef(0);
   const hydrationTokenRef = useRef(0);
 
   const hydrateLivePrinting = useCallback(
@@ -531,6 +588,9 @@ export function useCardScannerSession(
         setManifest(msg.manifest);
         setOnnxVisionEnabled(msg.onnxVisionEnabled);
         setOnnxOcrEnabled(msg.onnxOcrEnabled);
+        if (msg.availableSets) {
+          setAvailableSets(msg.availableSets);
+        }
         setIsWorkerReady(true);
         setWorkerError(null);
         setAssetProgress({
@@ -560,9 +620,51 @@ export function useCardScannerSession(
           setIsProcessingStatic(false);
         }
 
-        setLastQuality(msg.quality);
-        setLastQuad(msg.quad);
-        setLastLatencyMs(msg.latencyMs);
+        const fw = msg.frameWidth ?? lastFrameSizeRef.current?.width ?? 640;
+        const fh = msg.frameHeight ?? lastFrameSizeRef.current?.height ?? 480;
+        if (
+          !lastFrameSizeRef.current ||
+          lastFrameSizeRef.current.width !== fw ||
+          lastFrameSizeRef.current.height !== fh
+        ) {
+          const nextSize = { width: fw, height: fh };
+          lastFrameSizeRef.current = nextSize;
+          setLastFrameSize(nextSize);
+        }
+
+        // Update canvas quad overlay imperatively at full frame rate (0 React re-renders!)
+        const isLockedNow = Boolean(msg.result ?? activeResultRef.current);
+        const needsDisambigNow = Boolean(
+          (msg.result ?? activeResultRef.current)?.needsSetDisambiguation,
+        );
+        if (onLiveFrameVisualsRef.current) {
+          onLiveFrameVisualsRef.current({
+            frameWidth: fw,
+            frameHeight: fh,
+            quad: msg.quad,
+            isLocked: isLockedNow,
+            needsDisambiguation: needsDisambigNow,
+            skipReason: msg.skipReason,
+          });
+        } else {
+          setLastQuad(msg.quad);
+        }
+
+        // Only trigger React state updates when user-visible hints or throttled latency change
+        if (lastQualityHintRef.current !== msg.quality.hint) {
+          lastQualityHintRef.current = msg.quality.hint;
+          setLastQuality(msg.quality);
+        }
+        const nextSkip = msg.skipReason ?? null;
+        if (lastSkipReasonRef.current !== nextSkip) {
+          lastSkipReasonRef.current = nextSkip;
+          setLastSkipReason(nextSkip);
+        }
+        const nowPerf = performance.now();
+        if (msg.result || nowPerf - lastLatencyEmitMsRef.current >= 400) {
+          lastLatencyEmitMsRef.current = nowPerf;
+          setLastLatencyMs(msg.latencyMs);
+        }
 
         if (msg.debugNormalizedRgba && msg.debugWidth && msg.debugHeight) {
           const url = rgbaBufferToDataUrl(
@@ -579,22 +681,44 @@ export function useCardScannerSession(
           }
         }
 
-        if (!msg.result) return;
+        if (msg.result) {
+          const mode = captureModeRef.current;
+          const isRapid = mode === 'rapid';
+          const shouldLock =
+            msg.result.autoLocked ||
+            msg.result.needsSetDisambiguation ||
+            wasForcedShot ||
+            mode === 'single';
 
-        const shouldLock =
-          msg.result.autoLocked ||
-          msg.result.needsSetDisambiguation ||
-          wasForcedShot ||
-          captureModeRef.current === 'single';
+          if (shouldLock && (isRapid || !activeResultRef.current || wasForcedShot)) {
+            setActiveResult(msg.result);
+            setAllPrintings([]);
+            setAllPrintingsError(null);
+            const fallback = candidateToFallbackPrintingInfo(msg.result.primary);
+            const resolvedFinish = resolveFinishForPrinting(
+              fallback,
+              msg.result.primary.suggestedFinish,
+            );
+            hydrateLivePrinting(fallback, msg.result.primary.suggestedFinish);
+            playScannerFeedbackCue(soundEnabledRef.current);
 
-        if (shouldLock && (!activeResultRef.current || wasForcedShot)) {
-          setActiveResult(msg.result);
-          setAllPrintings([]);
-          setAllPrintingsError(null);
-          const fallback = candidateToFallbackPrintingInfo(msg.result.primary);
-          hydrateLivePrinting(fallback, msg.result.primary.suggestedFinish);
-          playScannerFeedbackCue(soundEnabledRef.current);
+            // Rapid mode: auto-record straight to Scan Session Tray while keeping camera live!
+            if (isRapid && !wasForcedShot) {
+              onRapidAutoSaveRef.current?.(fallback, resolvedFinish);
+              void recordScannedPrinting(fallback, resolvedFinish, {
+                alsoSaveToCollection: true,
+              })
+                .then(() => listScanHistory())
+                .then((rows) => setScanHistory(rows))
+                .catch(() => {
+                  // Non-fatal in private browsing / restricted IndexedDB
+                });
+            }
+          }
         }
+
+        // Notify completion-driven camera pump immediately (0 ms dead wait!)
+        onFrameCompleteRef.current?.();
       }
     };
 
@@ -627,18 +751,78 @@ export function useCardScannerSession(
       const worker = workerRef.current;
       if (!worker || !isWorkerReady) return false;
       if (frameInFlightRef.current && !forceSingleShot) return false;
-      if (activeResultRef.current && !forceSingleShot) return false;
+      if (captureModeRef.current !== 'rapid' && activeResultRef.current && !forceSingleShot) {
+        return false;
+      }
 
-      const frame = captureVideoFrameToRgba(video, scratchCanvas, 960);
+      const isRapid = captureModeRef.current === 'rapid';
+      const requestId = ++requestIdRef.current;
+
+      // Fast path: zero-copy GPU ImageBitmap transferred to Worker OffscreenCanvas (0 ms UI thread stall!)
+      if (!forceSingleShot && canUseOffscreenBitmapCapture()) {
+        if (video.videoWidth <= 0 || video.videoHeight <= 0) return false;
+        frameInFlightRef.current = true;
+        void createImageBitmap(video)
+          .then((bitmap) => {
+            const activeWorker = workerRef.current;
+            if (!activeWorker) {
+              bitmap.close();
+              frameInFlightRef.current = false;
+              return;
+            }
+            const req: ScannerWorkerRequest = {
+              type: 'SCAN_FRAME',
+              requestId,
+              bitmap,
+              maxLongEdge: 640,
+              isStaticImage: false,
+              includeDebugCrop: includeDebugCropRef.current,
+              rapidMode: isRapid,
+            };
+            activeWorker.postMessage(req, [bitmap]);
+          })
+          .catch(() => {
+            frameInFlightRef.current = false;
+            // Fallback gracefully to direct Canvas 2D readback if createImageBitmap fails on this browser
+            const activeWorker = workerRef.current;
+            if (!activeWorker) return;
+            const frame = captureVideoFrameToRgba(video, scratchCanvas, 640);
+            if (!frame) return;
+            const buffer = toTransferableArrayBuffer(frame.data);
+            const guideRect = computeGuideRect(frame.width, frame.height);
+            frameInFlightRef.current = true;
+            const req: ScannerWorkerRequest = {
+              type: 'SCAN_FRAME',
+              requestId,
+              width: frame.width,
+              height: frame.height,
+              rgbaBuffer: buffer,
+              guideRect,
+              isStaticImage: false,
+              includeDebugCrop: includeDebugCropRef.current,
+              rapidMode: isRapid,
+            };
+            activeWorker.postMessage(req, [buffer]);
+          });
+        return true;
+      }
+
+      const frame = captureVideoFrameToRgba(video, scratchCanvas, forceSingleShot ? 960 : 640);
       if (!frame) return false;
 
       const guideRect = computeGuideRect(frame.width, frame.height);
-      setLastFrameSize({ width: frame.width, height: frame.height });
+      if (
+        !lastFrameSizeRef.current ||
+        lastFrameSizeRef.current.width !== frame.width ||
+        lastFrameSizeRef.current.height !== frame.height
+      ) {
+        const nextSize = { width: frame.width, height: frame.height };
+        lastFrameSizeRef.current = nextSize;
+        setLastFrameSize(nextSize);
+      }
 
-      const copy = new Uint8Array(frame.data.byteLength);
-      copy.set(frame.data);
-      const buffer = copy.buffer;
-      const requestId = ++requestIdRef.current;
+      // Zero-copy transfer of the fresh ImageData buffer directly to the worker
+      const buffer = toTransferableArrayBuffer(frame.data);
       frameInFlightRef.current = true;
       if (forceSingleShot) {
         pendingSingleShotIdRef.current = requestId;
@@ -653,6 +837,7 @@ export function useCardScannerSession(
         guideRect,
         isStaticImage: forceSingleShot,
         includeDebugCrop: includeDebugCropRef.current,
+        rapidMode: isRapid && !forceSingleShot,
       };
       worker.postMessage(req, [buffer]);
       return true;
@@ -672,10 +857,10 @@ export function useCardScannerSession(
       setWorkerError(null);
       try {
         const frame = await decodeImageBlobToRgba(file, 1280);
-        setLastFrameSize({ width: frame.width, height: frame.height });
-        const copy = new Uint8Array(frame.data.byteLength);
-        copy.set(frame.data);
-        const buffer = copy.buffer;
+        const nextSize = { width: frame.width, height: frame.height };
+        lastFrameSizeRef.current = nextSize;
+        setLastFrameSize(nextSize);
+        const buffer = toTransferableArrayBuffer(frame.data);
         const requestId = ++requestIdRef.current;
         pendingSingleShotIdRef.current = requestId;
         frameInFlightRef.current = true;
@@ -736,6 +921,29 @@ export function useCardScannerSession(
     }
   }, [activeResult?.primary.oracleId, selectedPrinting?.oracleId]);
 
+  const setLockedSetCode = useCallback((nextCode: string | null) => {
+    const cleaned = nextCode?.trim().toLowerCase() || null;
+    setLockedSetCodeState(cleaned);
+    try {
+      workerRef.current?.postMessage({
+        type: 'SET_LOCK_SET',
+        setCode: cleaned,
+      } satisfies ScannerWorkerRequest);
+    } catch {
+      // Ignore if worker already closed
+    }
+  }, []);
+
+  const rearmRapidScan = useCallback(() => {
+    try {
+      workerRef.current?.postMessage({
+        type: 'REARM_RAPID_SCAN',
+      } satisfies ScannerWorkerRequest);
+    } catch {
+      // Ignore if worker already closed
+    }
+  }, []);
+
   const resetScan = useCallback(() => {
     hydrationTokenRef.current++;
     setActiveResult(null);
@@ -744,6 +952,8 @@ export function useCardScannerSession(
     setAllPrintingsError(null);
     setIsHydratingLivePrice(false);
     setLastQuad(null);
+    lastSkipReasonRef.current = null;
+    setLastSkipReason(null);
     try {
       workerRef.current?.postMessage({ type: 'RESET_CONSENSUS' } satisfies ScannerWorkerRequest);
     } catch {
@@ -782,7 +992,11 @@ export function useCardScannerSession(
     manifest,
     onnxVisionEnabled,
     onnxOcrEnabled,
+    availableSets,
+    lockedSetCode,
+    setLockedSetCode,
     lastQuality,
+    lastSkipReason,
     lastQuad,
     lastFrameSize,
     lastLatencyMs,
@@ -804,6 +1018,7 @@ export function useCardScannerSession(
     setSelectedFinish,
     loadAllPrintings,
     resetScan,
+    rearmRapidScan,
     saveCurrentToSession,
     updateHistoryQuantity,
     clearHistory,

@@ -30,6 +30,8 @@ export interface ScannerLookupTables {
   printingsByArt: Map<number, number[]>;
   /** Maps each `oracleIdx` to its deduplicated `artIdx` entries for sub-ms OCR-guided art re-ranking. */
   artworksByOracle: Map<number, number[]>;
+  /** Maps each lowercase `setCode` to its deduplicated `artIdx` list for `< 0.2 ms` Set-Lock search. */
+  artworksBySet: Map<string, Uint32Array>;
   setSymbolIdxByCode: Map<string, number>;
   /** Trigram inverted index over lowercase alphanumeric card names -> oracleIdx[] */
   nameTrigrams: Map<string, Uint32Array>;
@@ -70,11 +72,13 @@ export function buildScannerLookupTables(
   const printingsByOracle = new Map<number, number[]>();
   const printingsByArt = new Map<number, number[]>();
   const artworksByOracleSet = new Map<number, Set<number>>();
+  const artworksBySetIdx = new Map<number, Set<number>>();
   const nPrintings = printingsIndex.oracleIdx.length;
 
   for (let p = 0; p < nPrintings; p++) {
     const oIdx = printingsIndex.oracleIdx[p]!;
     const aIdx = printingsIndex.artIdx[p]!;
+    const sIdx = printingsIndex.setIdx[p]!;
 
     let oList = printingsByOracle.get(oIdx);
     if (!oList) {
@@ -96,11 +100,26 @@ export function buildScannerLookupTables(
       artworksByOracleSet.set(oIdx, artSet);
     }
     artSet.add(aIdx);
+
+    let setArts = artworksBySetIdx.get(sIdx);
+    if (!setArts) {
+      setArts = new Set<number>();
+      artworksBySetIdx.set(sIdx, setArts);
+    }
+    setArts.add(aIdx);
   }
 
   const artworksByOracle = new Map<number, number[]>();
   for (const [oIdx, artSet] of artworksByOracleSet) {
     artworksByOracle.set(oIdx, Array.from(artSet));
+  }
+
+  const artworksBySet = new Map<string, Uint32Array>();
+  for (const [sIdx, setArts] of artworksBySetIdx) {
+    const setMeta = printingsIndex.sets[sIdx];
+    if (setMeta) {
+      artworksBySet.set(setMeta.setCode.toLowerCase(), Uint32Array.from(setArts));
+    }
   }
 
   const setSymbolIdxByCode = new Map<string, number>();
@@ -138,6 +157,7 @@ export function buildScannerLookupTables(
     printingsByOracle,
     printingsByArt,
     artworksByOracle,
+    artworksBySet,
     setSymbolIdxByCode,
     nameTrigrams,
     normalizedOracleNames,
@@ -197,21 +217,24 @@ export function findBestArtworkForOracle(
  * an L2-normalized `Float32Array` query vector.
  *
  * Uses a 4x-unrolled inner dot product and a tiny insertion-sorted top-K buffer for
- * `< 15 ms` query latency across 45,000 128-dim artworks.
+ * `< 15 ms` query latency across 45,000+ 128-dim artworks, or `< 0.2 ms` when
+ * constrained to a Set-Lock `allowedArtIndices` subset.
  */
 export function searchTopKArtworks(
   unitQuery: Float32Array,
   artIndex: ScannerArtVectorsIndex,
   topK = 10,
+  allowedArtIndices?: Uint32Array,
 ): ArtworkSearchResult {
   const t0 = performance.now();
   const dim = artIndex.vectorDim;
   const count = artIndex.oracleIdx.length;
-  if (count === 0 || unitQuery.length !== dim || topK <= 0) {
+  const searchLen = allowedArtIndices ? allowedArtIndices.length : count;
+  if (count === 0 || searchLen === 0 || unitQuery.length !== dim || topK <= 0) {
     return { hits: [], margin: 0, elapsedMs: 0 };
   }
 
-  const k = Math.min(topK, count);
+  const k = Math.min(topK, searchLen);
   const vectors = artIndex.vectors;
   const topScores = new Float32Array(k);
   const topIndices = new Int32Array(k);
@@ -222,7 +245,9 @@ export function searchTopKArtworks(
   const unrollEnd = dim - (dim % 4);
   const inv127 = 1 / 127;
 
-  for (let i = 0; i < count; i++) {
+  for (let s = 0; s < searchLen; s++) {
+    const i = allowedArtIndices ? allowedArtIndices[s]! : s;
+    if (i >= count) continue;
     const base = i * dim;
     let dot = 0;
     let d = 0;

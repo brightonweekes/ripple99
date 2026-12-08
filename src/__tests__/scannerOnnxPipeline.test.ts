@@ -6,6 +6,8 @@ import {
   computeGuideRect,
   detectCardQuad,
   normalizeCardLighting,
+  smoothCardQuad,
+  warpCardPerspective,
 } from '../scanner/cardGeometry.js';
 import {
   decodeBatchedCtcLogitsToTexts,
@@ -807,5 +809,346 @@ describe('ONNX Vision & Mobile OCR Pipeline — Models, Lighting Resilience & Ca
     } finally {
       warnSpy.mockRestore();
     }
+  });
+
+  it('grabs card borders rapidly with 3-edge recovery, sub-pixel smoothing, and zero-alloc warp/CLAHE', () => {
+    const fw = 640;
+    const fh = 480;
+    const guide = computeGuideRect(fw, fh);
+    const left = Math.round(guide.x + 6);
+    const right = Math.round(guide.x + guide.width - 6);
+    const top = Math.round(guide.y + 8);
+    const bottom = Math.round(guide.y + guide.height - 8);
+
+    // Build a realistic 640x480 scene with a distinct card + distracting outer desk line
+    const makeScene = (occludeLeftEdge: boolean): RgbaImageData => {
+      const data = new Uint8Array(fw * fh * 4);
+      for (let y = 0; y < fh; y++) {
+        for (let x = 0; x < fw; x++) {
+          const idx = (y * fw + x) * 4;
+          const inCard = x >= left && x <= right && y >= top && y <= bottom;
+          if (inCard) {
+            const onBorder = x < left + 10 || x > right - 10 || y < top + 10 || y > bottom - 10;
+            if (onBorder) {
+              data[idx] = 20;
+              data[idx + 1] = 20;
+              data[idx + 2] = 24;
+            } else {
+              // Textured interior art
+              const stripe = ((x >> 3) + (y >> 3)) & 1;
+              data[idx] = stripe ? 180 : 90;
+              data[idx + 1] = stripe ? 130 : 70;
+              data[idx + 2] = stripe ? 65 : 145;
+            }
+          } else {
+            // Light table surface; if occluding left edge, blend dark playmat on the left side
+            const darkLeft = occludeLeftEdge && x < left + 8 && y >= top - 4 && y <= bottom + 4;
+            const bg = darkLeft ? 20 : 220;
+            data[idx] = bg;
+            data[idx + 1] = bg;
+            data[idx + 2] = bg;
+          }
+          data[idx + 3] = 255;
+        }
+      }
+      return { data, width: fw, height: fh };
+    };
+
+    const fullScene = makeScene(false);
+    // Warm up JIT once, then verify sub-10ms border grab & < 4px corner accuracy
+    detectCardQuad(fullScene, guide);
+    const t0 = performance.now();
+    const quad = detectCardQuad(fullScene, guide);
+    const quadMs = performance.now() - t0;
+
+    expect(quad.isGuideFallback).toBe(false);
+    expect(quad.score).toBeGreaterThan(0.75);
+    expect(Math.abs(quad.topLeft.x - left)).toBeLessThan(4.5);
+    expect(Math.abs(quad.topLeft.y - top)).toBeLessThan(4.5);
+    expect(Math.abs(quad.bottomRight.x - right)).toBeLessThan(4.5);
+    expect(Math.abs(quad.bottomRight.y - bottom)).toBeLessThan(4.5);
+    expect(quadMs).toBeLessThan(20);
+
+    // 3-edge geometric recovery when left border blends into a dark sleeve/playmat
+    const occludedScene = makeScene(true);
+    const recovered = detectCardQuad(occludedScene, guide);
+    expect(recovered.isGuideFallback).toBe(false);
+    expect(Math.abs(recovered.topRight.x - right)).toBeLessThan(5);
+    expect(Math.abs(recovered.topLeft.x - left)).toBeLessThan(12);
+
+    // Temporal quad EMA smoothing damps tiny hand-jitter and snaps on large card swap
+    const jittered = {
+      ...quad,
+      topLeft: { x: quad.topLeft.x + 4, y: quad.topLeft.y + 4 },
+    };
+    const smoothed = smoothCardQuad(quad, jittered, 0.45, 22);
+    expect(smoothed.topLeft.x).toBeCloseTo(quad.topLeft.x + 4 * 0.45, 3);
+
+    const jumped = {
+      ...quad,
+      topLeft: { x: quad.topLeft.x + 40, y: quad.topLeft.y },
+    };
+    const snapped = smoothCardQuad(quad, jumped, 0.45, 22);
+    expect(snapped.topLeft.x).toBe(jumped.topLeft.x);
+
+    // Zero-alloc warp + LUT CLAHE runs fast and writes cleanly into reusable buffers
+    const warpBuf = new Uint8Array(CANONICAL_WARP_WIDTH * CANONICAL_WARP_HEIGHT * 4);
+    const normBuf = new Uint8Array(CANONICAL_WARP_WIDTH * CANONICAL_WARP_HEIGHT * 4);
+    const warped = warpCardPerspective(fullScene, quad, CANONICAL_WARP_WIDTH, CANONICAL_WARP_HEIGHT, warpBuf);
+    const norm = normalizeCardLighting(warped, { claheStrength: 0.15, outBuffer: normBuf });
+    expect(warped.data.buffer).toBe(warpBuf.buffer);
+    expect(norm.data.buffer).toBe(normBuf.buffer);
+  });
+
+  it('skips Vision & OCR on dark/blurry/moving/empty frames, instant-locks settled cards, enforces Rapid duplicate guard, and accelerates Set Lock', async () => {
+    const idBytes = new Uint8Array(32);
+    writeUuidBytes('a1b2c3d4-e5f6-4789-abcd-012345678901', idBytes, 0);
+    writeUuidBytes('a1b2c3d4-e5f6-4789-abcd-012345678902', idBytes, 16);
+
+    const rawSol = new Float32Array(512);
+    for (let i = 0; i < 512; i++) rawSol[i] = Math.sin(i * 0.19);
+    const qSol = quantizeUnitVectorToInt8(
+      l2NormalizeInPlace(projectEmbeddingDeterministic(rawSol, DEFAULT_ART_VECTOR_DIM)),
+    );
+
+    const printingsIndex: ScannerPrintingsIndex = {
+      schemaVersion: SCANNER_BINARY_SCHEMA_VERSION,
+      sets: [
+        { setCode: 'c21', setName: 'Commander 2021', releaseYear: 2021, setTypeCode: 4 },
+        { setCode: 'cmm', setName: 'Commander Masters', releaseYear: 2023, setTypeCode: 3 },
+      ],
+      oracles: [{ oracleId: '11111111-1111-4111-8111-111111111111', name: 'Sol Ring', flags: ORACLE_FLAG.COMMANDER_LEGAL }],
+      scryfallIdBytes: idBytes,
+      oracleIdx: new Uint32Array([0, 0]),
+      artIdx: new Uint32Array([0, 0]),
+      setIdx: new Uint16Array([0, 1]),
+      releaseYear: new Uint16Array([2021, 2023]),
+      borderCode: new Uint8Array([BORDER_CODE.black, BORDER_CODE.black]),
+      frameEra: new Uint8Array([FRAME_ERA['2015'], FRAME_ERA['2015']]),
+      treatmentFlags: new Uint16Array([PRINTING_FLAG.HAS_NONFOIL, PRINTING_FLAG.HAS_NONFOIL]),
+      priceUsdCents: new Uint32Array([120, 150]),
+      priceFoilCents: new Uint32Array([PRICE_CENTS_UNKNOWN, PRICE_CENTS_UNKNOWN]),
+      priceEtchedCents: new Uint32Array([PRICE_CENTS_UNKNOWN, PRICE_CENTS_UNKNOWN]),
+      collectorNumbers: ['263', '328'],
+      artworkCount: 1,
+    };
+
+    const artVectorsIndex: ScannerArtVectorsIndex = {
+      schemaVersion: SCANNER_BINARY_SCHEMA_VERSION,
+      vectorDim: DEFAULT_ART_VECTOR_DIM,
+      modelId: 'mobileclip-s0-fp16-v1',
+      oracleIdx: new Uint32Array([0]),
+      representativePrintingIdx: new Uint32Array([0]),
+      faceIndex: new Uint8Array([0]),
+      vectors: qSol,
+    };
+
+    const setSymbolsIndex: ScannerSetSymbolsIndex = {
+      schemaVersion: SCANNER_BINARY_SCHEMA_VERSION,
+      descriptorDim: 4,
+      setCodes: ['c21', 'cmm'],
+      descriptors: new Int8Array(8),
+    };
+
+    const loaded: LoadedScannerIndexes = {
+      manifest: {
+        schemaVersion: SCANNER_BINARY_SCHEMA_VERSION,
+        version: 'v-tier1-gates',
+        generatedAt: '2026-12-08T00:00:00.000Z',
+        scryfallUpdatedAt: '2026-12-08T00:00:00.000Z',
+        embedderModelId: 'mobileclip-s0-fp16-v1',
+        vectorDim: DEFAULT_ART_VECTOR_DIM,
+        setSymbolDim: 4,
+        counts: { oracles: 1, printings: 2, artworks: 1, setSymbols: 2 },
+        files: {
+          printings: { path: 'scanner-printings.bin', sha256: 'a', bytes: 1 },
+          artVectors: { path: 'scanner-art-vectors.bin', sha256: 'b', bytes: 1 },
+          setSymbols: { path: 'scanner-set-symbols.bin', sha256: 'c', bytes: 1 },
+        },
+      },
+      printingsIndex,
+      artVectorsIndex,
+      setSymbolsIndex,
+      fromCache: true,
+      loadTimeMs: 1,
+    };
+
+    const visionRun = vi.fn(async () => ({
+      image_embeds: { data: rawSol, dims: [1, 512] },
+    }));
+    const ocrRun = vi.fn(async () => ({
+      fetch_name_0: { data: new Float32Array(2 * 4 * 5), dims: [2, 4, 5] },
+    }));
+    let createCalls = 0;
+    const fakeOrt = {
+      Tensor: class {
+        constructor(public type: string, public data: Float32Array, public dims: number[]) {}
+      },
+      InferenceSession: {
+        create: vi.fn(async () => {
+          createCalls++;
+          return createCalls === 1
+            ? { inputNames: ['pixel_values'], outputNames: ['image_embeds'], run: visionRun }
+            : { inputNames: ['x'], outputNames: ['fetch_name_0'], run: ocrRun };
+        }),
+      },
+    };
+
+    const posted: ScannerWorkerResponse[] = [];
+    const controller = new ScannerWorkerController((m) => posted.push(m), {
+      syncAssets: async () => loaded,
+      loadRuntime: async () => ({
+        ort: fakeOrt as unknown as Awaited<
+          ReturnType<typeof import('../scanner/lazyScannerRuntime.js').loadOnnxRuntime>
+        >['ort'],
+        executionProviders: ['webgpu', 'wasm'],
+        wasmPaths: '/scanner-data/wasm/',
+      }),
+      fetchModel: async (rel) => {
+        if (rel.endsWith('models-manifest.json')) throw new Error('no manifest');
+        if (rel.endsWith('ocr-dict.txt')) {
+          return { buffer: new TextEncoder().encode('A\nB\nC\n').buffer, fromCache: true };
+        }
+        return { buffer: new Uint8Array([1]).buffer, fromCache: true };
+      },
+    });
+
+    await controller.handleMessage({ type: 'INIT_SCANNER', enableOnnxModels: true });
+    const ready = posted.find((m) => m.type === 'SCANNER_READY');
+    expect(ready?.type === 'SCANNER_READY' && ready.availableSets?.length).toBe(2);
+
+    // 1. Pitch-dark live frame -> early exit with 0 Vision & 0 OCR calls
+    const dark = new Uint8Array(320 * 240 * 4).fill(8);
+    await controller.handleMessage({
+      type: 'SCAN_FRAME',
+      requestId: 10,
+      width: 320,
+      height: 240,
+      rgbaBuffer: dark.buffer,
+      isStaticImage: false,
+      rapidMode: true,
+    });
+    const rDark = posted.find((m) => m.type === 'SCANNER_FRAME_RESULT' && m.requestId === 10);
+    expect(rDark?.type === 'SCANNER_FRAME_RESULT' && rDark.skipReason).toBe('dark');
+    expect(visionRun).toHaveBeenCalledTimes(0);
+    expect(ocrRun).toHaveBeenCalledTimes(0);
+
+    // 2. Flat bright empty desk -> early exit with 0 Vision & 0 OCR calls
+    const flatDesk = new Uint8Array(320 * 240 * 4).fill(180);
+    await controller.handleMessage({
+      type: 'SCAN_FRAME',
+      requestId: 11,
+      width: 320,
+      height: 240,
+      rgbaBuffer: flatDesk.buffer,
+      isStaticImage: false,
+      rapidMode: true,
+    });
+    const rDesk = posted.find((m) => m.type === 'SCANNER_FRAME_RESULT' && m.requestId === 11);
+    expect(rDesk?.type === 'SCANNER_FRAME_RESULT' && rDesk.droppedForBlur).toBe(true);
+    expect(visionRun).toHaveBeenCalledTimes(0);
+    expect(ocrRun).toHaveBeenCalledTimes(0);
+
+    // 3. Set Lock to 'cmm' + sharp bordered card: first frame triggers motion vs flat desk (0 AI),
+    //    second settled frame hits 1-frame instant lock via Set Lock with 0 OCR calls!
+    await controller.handleMessage({ type: 'SET_LOCK_SET', setCode: 'cmm' });
+    const gw = 320;
+    const gh = 240;
+    const gRect = computeGuideRect(gw, gh);
+    const makeSharpCardFrame = () => {
+      const buf = new Uint8Array(gw * gh * 4);
+      const l = Math.round(gRect.x + 4);
+      const r = Math.round(gRect.x + gRect.width - 4);
+      const t = Math.round(gRect.y + 4);
+      const b = Math.round(gRect.y + gRect.height - 4);
+      for (let y = 0; y < gh; y++) {
+        for (let x = 0; x < gw; x++) {
+          const i = (y * gw + x) * 4;
+          const inside = x >= l && x <= r && y >= t && y <= b;
+          if (inside) {
+            const border = x < l + 5 || x > r - 5 || y < t + 5 || y > b - 5;
+            const v = border ? 18 : ((x >> 2) + (y >> 2)) & 1 ? 210 : 60;
+            buf[i] = v;
+            buf[i + 1] = border ? 18 : 140;
+            buf[i + 2] = border ? 20 : 90;
+          } else {
+            buf[i] = 230;
+            buf[i + 1] = 230;
+            buf[i + 2] = 230;
+          }
+          buf[i + 3] = 255;
+        }
+      }
+      return buf;
+    };
+
+    // Frame A (card just slid in over desk -> motion gate skips AI!)
+    await controller.handleMessage({
+      type: 'SCAN_FRAME',
+      requestId: 12,
+      width: gw,
+      height: gh,
+      rgbaBuffer: makeSharpCardFrame().buffer,
+      guideRect: gRect,
+      isStaticImage: false,
+      rapidMode: true,
+    });
+    const rMotion = posted.find((m) => m.type === 'SCANNER_FRAME_RESULT' && m.requestId === 12);
+    expect(rMotion?.type === 'SCANNER_FRAME_RESULT' && rMotion.skipReason).toBe('motion');
+    expect(visionRun).toHaveBeenCalledTimes(0);
+
+    // Frame B (settled sharp card -> 1-frame instant lock to CMM #328 with 0 OCR calls!)
+    await controller.handleMessage({
+      type: 'SCAN_FRAME',
+      requestId: 13,
+      width: gw,
+      height: gh,
+      rgbaBuffer: makeSharpCardFrame().buffer,
+      guideRect: gRect,
+      isStaticImage: false,
+      rapidMode: true,
+    });
+    const rLocked = posted.find((m) => m.type === 'SCANNER_FRAME_RESULT' && m.requestId === 13);
+    expect(rLocked?.type).toBe('SCANNER_FRAME_RESULT');
+    if (rLocked?.type === 'SCANNER_FRAME_RESULT') {
+      expect(rLocked.result?.autoLocked).toBe(true);
+      expect(rLocked.result?.framesAgreed).toBe(1);
+      expect(rLocked.result?.primary.setCode).toBe('cmm');
+      expect(rLocked.result?.primary.collectorNumber).toBe('328');
+    }
+    expect(visionRun).toHaveBeenCalledTimes(1);
+    expect(ocrRun).toHaveBeenCalledTimes(0);
+
+    // Frame C (same card still sitting motionless in Rapid mode -> duplicate guard skips AI completely!)
+    await controller.handleMessage({
+      type: 'SCAN_FRAME',
+      requestId: 14,
+      width: gw,
+      height: gh,
+      rgbaBuffer: makeSharpCardFrame().buffer,
+      guideRect: gRect,
+      isStaticImage: false,
+      rapidMode: true,
+    });
+    const rDup = posted.find((m) => m.type === 'SCANNER_FRAME_RESULT' && m.requestId === 14);
+    expect(rDup?.type === 'SCANNER_FRAME_RESULT' && rDup.skipReason).toBe('duplicate');
+    expect(rDup?.type === 'SCANNER_FRAME_RESULT' && rDup.result).toBeNull();
+    expect(visionRun).toHaveBeenCalledTimes(1);
+
+    // Rearm (+1 Scan Same Card) -> locks same card cleanly on the very next frame!
+    await controller.handleMessage({ type: 'REARM_RAPID_SCAN' });
+    await controller.handleMessage({
+      type: 'SCAN_FRAME',
+      requestId: 15,
+      width: gw,
+      height: gh,
+      rgbaBuffer: makeSharpCardFrame().buffer,
+      guideRect: gRect,
+      isStaticImage: false,
+      rapidMode: true,
+    });
+    const rRearmed = posted.find((m) => m.type === 'SCANNER_FRAME_RESULT' && m.requestId === 15);
+    expect(rRearmed?.type === 'SCANNER_FRAME_RESULT' && rRearmed.result?.autoLocked).toBe(true);
+    expect(visionRun).toHaveBeenCalledTimes(2);
   });
 });

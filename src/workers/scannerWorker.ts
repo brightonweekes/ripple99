@@ -1,5 +1,13 @@
 import {
+  assessFrameQualityAndMotion,
+  computeGuideRect,
+  detectCardQuad,
+  guideRectToQuad,
+  MOTION_GRID_SIZE,
+  normalizeCardLighting,
   rectifyAndNormalizeCardFrame,
+  smoothCardQuad,
+  warpCardPerspective,
   type GuideRect,
 } from '../scanner/cardGeometry.js';
 import {
@@ -43,6 +51,8 @@ import {
   type ScannerManifest,
 } from '../scanner/scannerBinaryCodec.js';
 import {
+  CANONICAL_WARP_HEIGHT,
+  CANONICAL_WARP_WIDTH,
   getScannerAssetBaseUrl,
   SCANNER_ASSET_PATHS,
 } from '../scanner/scannerConfig.js';
@@ -68,6 +78,14 @@ import type {
   ScannerAssetProgress,
 } from '../types/scanner.js';
 
+export interface ScannerSetOption {
+  setCode: string;
+  setName: string;
+  releaseYear: number;
+}
+
+export type ScannerFrameSkipReason = 'dark' | 'blur' | 'motion' | 'no-card' | 'duplicate';
+
 export type ScannerWorkerRequest =
   | {
       type: 'INIT_SCANNER';
@@ -78,12 +96,25 @@ export type ScannerWorkerRequest =
   | {
       type: 'SCAN_FRAME';
       requestId: number;
-      width: number;
-      height: number;
-      rgbaBuffer: ArrayBuffer;
+      width?: number;
+      height?: number;
+      rgbaBuffer?: ArrayBuffer;
+      /** Zero-copy GPU-backed `ImageBitmap` transferred from main thread for off-thread OffscreenCanvas readback. */
+      bitmap?: ImageBitmap;
+      /** Max long edge when downscaling `bitmap` inside the worker (default `640`). */
+      maxLongEdge?: number;
       guideRect?: GuideRect;
       isStaticImage?: boolean;
       includeDebugCrop?: boolean;
+      /** `true` when running in continuous hands-free Rapid Scan mode (enables duplicate-card guard). */
+      rapidMode?: boolean;
+    }
+  | {
+      type: 'SET_LOCK_SET';
+      setCode: string | null;
+    }
+  | {
+      type: 'REARM_RAPID_SCAN';
     }
   | {
       type: 'RESET_CONSENSUS';
@@ -114,6 +145,7 @@ export type ScannerWorkerResponse =
       onnxOcrEnabled: boolean;
       executionProvider?: ScannerExecutionProvider | 'none';
       visionModelLabel?: string;
+      availableSets?: ScannerSetOption[];
     }
   | {
       type: 'SCANNER_FRAME_RESULT';
@@ -122,6 +154,9 @@ export type ScannerWorkerResponse =
       quad: CardQuad;
       result: ScannedPrintingResult | null;
       droppedForBlur: boolean;
+      skipReason?: ScannerFrameSkipReason;
+      frameWidth?: number;
+      frameHeight?: number;
       latencyMs: number;
       stageTimingMs?: FrameStageTimingMs;
       debugNormalizedRgba?: ArrayBuffer;
@@ -182,10 +217,81 @@ export class ScannerWorkerController {
   private isInitializing = false;
   private readonly consensus = new TemporalConsensusTracker();
 
+  // Reusable zero-allocation worker buffers & live tracking state
+  private offscreenCanvas: OffscreenCanvas | null = null;
+  private offscreenCtx: OffscreenCanvasRenderingContext2D | null = null;
+  private readonly warpOutBuffer = new Uint8Array(CANONICAL_WARP_WIDTH * CANONICAL_WARP_HEIGHT * 4);
+  private readonly normOutBuffer = new Uint8Array(CANONICAL_WARP_WIDTH * CANONICAL_WARP_HEIGHT * 4);
+  private prevLuma64 = new Uint8Array(MOTION_GRID_SIZE * MOTION_GRID_SIZE);
+  private currLuma64 = new Uint8Array(MOTION_GRID_SIZE * MOTION_GRID_SIZE);
+  private hasPrevLuma64 = false;
+  private prevQuad: CardQuad | null = null;
+  private lockedSetCode: string | null = null;
+  private rapidLockedOracleIdx: number | null = null;
+  private cachedCollectorOcr: {
+    artIdx: number;
+    timestampMs: number;
+    collectorOcrText: string | null;
+    collectorOcrConfidence?: number;
+    copyrightOcrText: string | null;
+  } | null = null;
+
   constructor(
     private readonly post: (message: ScannerWorkerResponse, transfer?: Transferable[]) => void,
     private readonly ops: ScannerWorkerOps = DEFAULT_WORKER_OPS,
   ) {}
+
+  private resetLiveTrackingState(): void {
+    this.hasPrevLuma64 = false;
+    this.prevQuad = null;
+    this.rapidLockedOracleIdx = null;
+    this.cachedCollectorOcr = null;
+  }
+
+  private extractFrameFromBitmap(
+    bitmap: ImageBitmap,
+    maxLongEdge = 640,
+  ): RgbaImageData | null {
+    if (typeof OffscreenCanvas === 'undefined') return null;
+    const bw = bitmap.width;
+    const bh = bitmap.height;
+    if (bw <= 0 || bh <= 0) return null;
+
+    const longEdge = Math.max(bw, bh);
+    const scale = longEdge > maxLongEdge ? maxLongEdge / longEdge : 1;
+    const width = Math.max(1, Math.round(bw * scale));
+    const height = Math.max(1, Math.round(bh * scale));
+
+    if (!this.offscreenCanvas) {
+      this.offscreenCanvas = new OffscreenCanvas(width, height);
+      this.offscreenCtx = this.offscreenCanvas.getContext('2d', {
+        willReadFrequently: true,
+      });
+    } else if (this.offscreenCanvas.width !== width || this.offscreenCanvas.height !== height) {
+      this.offscreenCanvas.width = width;
+      this.offscreenCanvas.height = height;
+    }
+
+    const ctx = this.offscreenCtx;
+    if (!ctx) return null;
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    const imgData = ctx.getImageData(0, 0, width, height);
+    return {
+      data: imgData.data,
+      width: imgData.width,
+      height: imgData.height,
+    };
+  }
+
+  private static computeQuadMaxCornerJump(prev: CardQuad | null, next: CardQuad): number {
+    if (!prev || prev.isGuideFallback || next.isGuideFallback) return 0;
+    return Math.max(
+      Math.hypot(next.topLeft.x - prev.topLeft.x, next.topLeft.y - prev.topLeft.y),
+      Math.hypot(next.topRight.x - prev.topRight.x, next.topRight.y - prev.topRight.y),
+      Math.hypot(next.bottomRight.x - prev.bottomRight.x, next.bottomRight.y - prev.bottomRight.y),
+      Math.hypot(next.bottomLeft.x - prev.bottomLeft.x, next.bottomLeft.y - prev.bottomLeft.y),
+    );
+  }
 
   private static isWasmInitError(err: unknown): boolean {
     const msg = err instanceof Error ? err.message : String(err);
@@ -539,8 +645,10 @@ export class ScannerWorkerController {
     warped: RgbaImageData;
     normalized: RgbaImageData;
     quality: FrameQualityMetrics;
+    quad: CardQuad;
     artworkSearch: ArtworkSearchResult;
     isStaticImage: boolean;
+    nowMs: number;
   }): Promise<{
     titleOcrText: string | null;
     titleOcrConfidence?: number;
@@ -557,11 +665,37 @@ export class ScannerWorkerController {
     }
 
     const topHit = params.artworkSearch.hits[0];
+    const hasNeuralVision = this.visionSession !== null;
+
+    // Zero-wasted-OCR gate: never invoke PP-OCR on empty desks / clear background noise
+    if (
+      hasNeuralVision &&
+      !params.isStaticImage &&
+      params.quad.isGuideFallback &&
+      (!topHit || topHit.score < 0.48)
+    ) {
+      return {
+        titleOcrText: null,
+        collectorOcrText: null,
+        copyrightOcrText: null,
+      };
+    }
+
     let candidatePrintings = topHit
       ? this.tables.printingsByArt.get(topHit.artIdx) ?? []
       : [];
 
-    const hasNeuralVision = this.visionSession !== null;
+    if (this.lockedSetCode && candidatePrintings.length > 0) {
+      const inLockedSet = candidatePrintings.filter(
+        (pIdx) =>
+          this.indexes!.printingsIndex.sets[this.indexes!.printingsIndex.setIdx[pIdx]!]?.setCode.toLowerCase() ===
+          this.lockedSetCode,
+      );
+      if (inLockedSet.length > 0) {
+        candidatePrintings = inLockedSet;
+      }
+    }
+
     const visionHighConfidence =
       Boolean(topHit) &&
       hasNeuralVision &&
@@ -597,7 +731,17 @@ export class ScannerWorkerController {
           );
           const bestTitle = titleMatches[0];
           if (bestTitle && bestTitle.score >= 0.84 && bestTitle.oracleIdx !== topHit?.oracleIdx) {
-            candidatePrintings = this.tables.printingsByOracle.get(bestTitle.oracleIdx) ?? candidatePrintings;
+            let rescuedPrintings =
+              this.tables.printingsByOracle.get(bestTitle.oracleIdx) ?? candidatePrintings;
+            if (this.lockedSetCode) {
+              const inLocked = rescuedPrintings.filter(
+                (pIdx) =>
+                  this.indexes!.printingsIndex.sets[this.indexes!.printingsIndex.setIdx[pIdx]!]?.setCode.toLowerCase() ===
+                  this.lockedSetCode,
+              );
+              if (inLocked.length > 0) rescuedPrintings = inLocked;
+            }
+            candidatePrintings = rescuedPrintings;
           }
         }
       }
@@ -610,6 +754,24 @@ export class ScannerWorkerController {
 
     const needsSetDisambiguation = candidatePrintings.length > 1;
     if (needsSetDisambiguation) {
+      // Reuse recent high-confidence Collector OCR on confirming live frames of the same card
+      if (
+        !params.isStaticImage &&
+        topHit &&
+        this.cachedCollectorOcr &&
+        this.cachedCollectorOcr.artIdx === topHit.artIdx &&
+        params.nowMs - this.cachedCollectorOcr.timestampMs <= 1800 &&
+        (this.cachedCollectorOcr.collectorOcrConfidence ?? 0) >= 0.8
+      ) {
+        return {
+          titleOcrText,
+          titleOcrConfidence,
+          collectorOcrText: this.cachedCollectorOcr.collectorOcrText,
+          collectorOcrConfidence: this.cachedCollectorOcr.collectorOcrConfidence,
+          copyrightOcrText: this.cachedCollectorOcr.copyrightOcrText,
+        };
+      }
+
       const hasModernPrinting = candidatePrintings.some(
         (pIdx) => this.indexes!.printingsIndex.frameEra[pIdx]! >= FRAME_ERA['2015'],
       );
@@ -683,6 +845,16 @@ export class ScannerWorkerController {
           }
         }
       }
+
+      if (!params.isStaticImage && topHit && (collectorOcrConfidence ?? 0) >= 0.8) {
+        this.cachedCollectorOcr = {
+          artIdx: topHit.artIdx,
+          timestampMs: params.nowMs,
+          collectorOcrText,
+          collectorOcrConfidence,
+          copyrightOcrText,
+        };
+      }
     }
 
     return {
@@ -697,11 +869,28 @@ export class ScannerWorkerController {
   async handleMessage(message: ScannerWorkerRequest): Promise<void> {
     if (message.type === 'RESET_CONSENSUS') {
       this.consensus.reset();
+      this.resetLiveTrackingState();
+      return;
+    }
+
+    if (message.type === 'REARM_RAPID_SCAN') {
+      this.rapidLockedOracleIdx = null;
+      this.consensus.reset();
+      this.cachedCollectorOcr = null;
+      return;
+    }
+
+    if (message.type === 'SET_LOCK_SET') {
+      const cleaned = message.setCode?.trim().toLowerCase() || null;
+      this.lockedSetCode = cleaned;
+      this.consensus.reset();
+      this.cachedCollectorOcr = null;
       return;
     }
 
     if (message.type === 'DISPOSE_SCANNER') {
       this.consensus.reset();
+      this.resetLiveTrackingState();
       await this.visionSession?.release?.();
       await this.ocrSession?.release?.();
       this.visionSession = null;
@@ -709,6 +898,8 @@ export class ScannerWorkerController {
       this.visionProfile = null;
       this.visionTensorBuffer = null;
       this.activeProvider = 'none';
+      this.offscreenCanvas = null;
+      this.offscreenCtx = null;
       return;
     }
 
@@ -727,6 +918,7 @@ export class ScannerWorkerController {
         this.indexes = loaded;
         this.tables = buildScannerLookupTables(loaded.printingsIndex, loaded.setSymbolsIndex);
         this.consensus.reset();
+        this.resetLiveTrackingState();
 
         if (message.enableOnnxModels !== false) {
           const onnxInit = await this.tryInitializeOptionalOnnxModels(
@@ -740,6 +932,33 @@ export class ScannerWorkerController {
           }
         }
 
+        // Enable adaptive 1-2 frame fast-lock when neural ONNX Vision is active; keep 3-frame
+        // conservative consensus for descriptor-only mode.
+        if (this.visionSession !== null) {
+          this.consensus.updateConfig({
+            requiredFrames: 2,
+            enableInstantLock: true,
+            instantLockArtScore: 0.92,
+            instantLockArtMargin: 0.14,
+          });
+        } else {
+          this.consensus.updateConfig({
+            requiredFrames: 3,
+            enableInstantLock: false,
+          });
+        }
+
+        const availableSets: ScannerSetOption[] = loaded.printingsIndex.sets
+          .map((s) => ({
+            setCode: s.setCode,
+            setName: s.setName,
+            releaseYear: s.releaseYear,
+          }))
+          .sort(
+            (a, b) =>
+              b.releaseYear - a.releaseYear || a.setName.localeCompare(b.setName),
+          );
+
         this.post({
           type: 'SCANNER_READY',
           manifest: loaded.manifest,
@@ -749,6 +968,7 @@ export class ScannerWorkerController {
           onnxOcrEnabled: this.ocrSession !== null,
           executionProvider: this.activeProvider,
           visionModelLabel: this.visionProfile?.label,
+          availableSets,
         });
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Failed to initialize card scanner.';
@@ -765,6 +985,7 @@ export class ScannerWorkerController {
 
     if (message.type === 'SCAN_FRAME') {
       if (!this.indexes || !this.tables) {
+        message.bitmap?.close?.();
         this.post({
           type: 'SCANNER_ERROR',
           requestId: message.requestId,
@@ -774,59 +995,232 @@ export class ScannerWorkerController {
       }
 
       const t0 = performance.now();
-      const frame: RgbaImageData = {
-        data: new Uint8Array(message.rgbaBuffer),
-        width: message.width,
-        height: message.height,
-      };
+      let frame: RgbaImageData | null = null;
+      if (message.bitmap) {
+        try {
+          frame = this.extractFrameFromBitmap(message.bitmap, message.maxLongEdge ?? 640);
+        } finally {
+          message.bitmap.close();
+        }
+      } else if (message.rgbaBuffer && message.width && message.height) {
+        frame = {
+          data: new Uint8Array(message.rgbaBuffer),
+          width: message.width,
+          height: message.height,
+        };
+      }
 
-      // Neural vision models (MobileCLIP/DINOv2) perform best with gentle CLAHE (`0.15`) + neutral WB
-      // + adaptive gamma (matching Scryfall's natural contrast distribution); classic descriptors use full CLAHE.
-      const rectified = rectifyAndNormalizeCardFrame(frame, {
-        guideRect: message.guideRect,
-        lighting: this.visionSession ? { claheStrength: 0.15 } : undefined,
-      });
-      const tPre = performance.now();
-
-      // Skip blurry / pitch-dark live video frames early (< 2 ms!) unless it's a static photo upload
-      if (!message.isStaticImage && (rectified.quality.isBlurry || rectified.quality.isTooDark)) {
+      if (!frame) {
         this.post({
-          type: 'SCANNER_FRAME_RESULT',
+          type: 'SCANNER_ERROR',
           requestId: message.requestId,
-          quality: rectified.quality,
-          quad: rectified.quad,
-          result: null,
-          droppedForBlur: true,
-          latencyMs: performance.now() - t0,
+          message: 'Empty or unreadable camera frame.',
         });
         return;
       }
 
-      const queryVector = await this.embedNormalizedCard(rectified.normalized);
+      const guideRect = message.guideRect ?? computeGuideRect(frame.width, frame.height);
+      const isStatic = Boolean(message.isStaticImage);
+      const lightingOpts = this.visionSession ? { claheStrength: 0.15 } : undefined;
+
+      let quality: FrameQualityMetrics;
+      let quad: CardQuad;
+      let warped: RgbaImageData;
+      let normalized: RgbaImageData;
+
+      if (isStatic) {
+        const rectified = rectifyAndNormalizeCardFrame(frame, {
+          guideRect,
+          lighting: lightingOpts,
+        });
+        quality = rectified.quality;
+        quad = rectified.quad;
+        warped = rectified.warped;
+        normalized = rectified.normalized;
+      } else {
+        // Stage 1 (< 1 ms): Quality + 64x64 motion & card-texture gate BEFORE any quad/warp/CLAHE!
+        const gate = assessFrameQualityAndMotion(
+          frame,
+          this.hasPrevLuma64 ? this.prevLuma64 : null,
+          this.currLuma64,
+          guideRect,
+        );
+        const hadPrev = this.hasPrevLuma64;
+        const tmpLuma = this.prevLuma64;
+        this.prevLuma64 = this.currLuma64;
+        this.currLuma64 = tmpLuma;
+        this.hasPrevLuma64 = true;
+        quality = gate.quality;
+
+        if (quality.isTooDark) {
+          this.prevQuad = null;
+          this.post({
+            type: 'SCANNER_FRAME_RESULT',
+            requestId: message.requestId,
+            quality,
+            quad: guideRectToQuad(guideRect, 0),
+            result: null,
+            droppedForBlur: true,
+            skipReason: 'dark',
+            frameWidth: frame.width,
+            frameHeight: frame.height,
+            latencyMs: performance.now() - t0,
+          });
+          return;
+        }
+
+        // Stage 2 (~2-3 ms): Fast sub-pixel card border detection + temporal EMA smoothing
+        const rawQuad = detectCardQuad(frame, guideRect);
+        const quadJump = ScannerWorkerController.computeQuadMaxCornerJump(this.prevQuad, rawQuad);
+        quad = smoothCardQuad(this.prevQuad, rawQuad);
+        this.prevQuad = quad;
+
+        // Rapid-mode duplicate guard: re-arm on card swap/removal; spend 0% AI CPU while same card sits still
+        if (message.rapidMode && this.rapidLockedOracleIdx !== null) {
+          if (
+            gate.motionScore >= 16 ||
+            quadJump >= 28 ||
+            (quad.isGuideFallback && !gate.hasCardTexture)
+          ) {
+            this.rapidLockedOracleIdx = null;
+            this.consensus.reset();
+            this.cachedCollectorOcr = null;
+          } else if (hadPrev && gate.motionScore < 9 && quadJump < 16) {
+            this.post({
+              type: 'SCANNER_FRAME_RESULT',
+              requestId: message.requestId,
+              quality,
+              quad,
+              result: null,
+              droppedForBlur: false,
+              skipReason: 'duplicate',
+              frameWidth: frame.width,
+              frameHeight: frame.height,
+              latencyMs: performance.now() - t0,
+            });
+            return;
+          }
+        }
+
+        // Early exit BEFORE expensive 360x504 warp + CLAHE + Vision + OCR on blurry / moving / empty frames!
+        if (quality.isBlurry) {
+          this.post({
+            type: 'SCANNER_FRAME_RESULT',
+            requestId: message.requestId,
+            quality,
+            quad,
+            result: null,
+            droppedForBlur: true,
+            skipReason: 'blur',
+            frameWidth: frame.width,
+            frameHeight: frame.height,
+            latencyMs: performance.now() - t0,
+          });
+          return;
+        }
+
+        if (hadPrev && (gate.motionScore > 11.5 || quadJump > 16)) {
+          this.post({
+            type: 'SCANNER_FRAME_RESULT',
+            requestId: message.requestId,
+            quality: { ...quality, hint: 'hold-steady' },
+            quad,
+            result: null,
+            droppedForBlur: true,
+            skipReason: 'motion',
+            frameWidth: frame.width,
+            frameHeight: frame.height,
+            latencyMs: performance.now() - t0,
+          });
+          return;
+        }
+
+        if (quad.isGuideFallback && !gate.hasCardTexture) {
+          this.post({
+            type: 'SCANNER_FRAME_RESULT',
+            requestId: message.requestId,
+            quality,
+            quad,
+            result: null,
+            droppedForBlur: true,
+            skipReason: 'no-card',
+            frameWidth: frame.width,
+            frameHeight: frame.height,
+            latencyMs: performance.now() - t0,
+          });
+          return;
+        }
+
+        // Stage 3 (~4-6 ms): Zero-allocation perspective warp + LUT CLAHE lighting normalization
+        warped = warpCardPerspective(
+          frame,
+          quad,
+          CANONICAL_WARP_WIDTH,
+          CANONICAL_WARP_HEIGHT,
+          this.warpOutBuffer,
+        );
+        normalized = normalizeCardLighting(warped, {
+          ...lightingOpts,
+          outBuffer: this.normOutBuffer,
+        });
+      }
+
+      const tPre = performance.now();
+      const nowMs = Date.now();
+
+      const queryVector = await this.embedNormalizedCard(normalized);
       const tVis = performance.now();
 
+      const allowedArts = this.lockedSetCode
+        ? this.tables.artworksBySet.get(this.lockedSetCode)
+        : undefined;
       const artworkSearch = searchTopKArtworks(
         queryVector,
         this.indexes.artVectorsIndex,
         10,
+        allowedArts,
       );
       const tSearch = performance.now();
 
-      // Run smart cascaded ONNX mobile OCR (title + batched dual-line collector + pre-2015 copyright)
+      // Rapid-mode post-vision duplicate guard: if subtle motion occurred but same card is still there, skip OCR!
+      if (message.rapidMode && !isStatic && this.rapidLockedOracleIdx !== null) {
+        const topHit = artworkSearch.hits[0];
+        if (topHit && topHit.oracleIdx === this.rapidLockedOracleIdx && topHit.score >= 0.72) {
+          this.post({
+            type: 'SCANNER_FRAME_RESULT',
+            requestId: message.requestId,
+            quality,
+            quad,
+            result: null,
+            droppedForBlur: false,
+            skipReason: 'duplicate',
+            frameWidth: frame.width,
+            frameHeight: frame.height,
+            latencyMs: performance.now() - t0,
+          });
+          return;
+        }
+        // A different card appeared!
+        this.rapidLockedOracleIdx = null;
+      }
+
+      // Run smart cascaded ONNX mobile OCR (zero-waste gate + cached collector OCR)
       const ocrSignals = await this.runSmartCascadedOcr({
-        warped: rectified.warped,
-        normalized: rectified.normalized,
-        quality: rectified.quality,
+        warped,
+        normalized,
+        quality,
+        quad,
         artworkSearch,
-        isStaticImage: Boolean(message.isStaticImage),
+        isStaticImage: isStatic,
+        nowMs,
       });
       const tOcr = performance.now();
 
       const singleResolution = resolveCardAndPrinting(
         {
           artworkSearch,
-          warpedCard: rectified.warped,
-          normalizedCard: rectified.normalized,
+          warpedCard: warped,
+          normalizedCard: normalized,
           queryVector,
           artVectorsIndex: this.indexes.artVectorsIndex,
           titleOcrText: ocrSignals.titleOcrText,
@@ -834,6 +1228,7 @@ export class ScannerWorkerController {
           collectorOcrText: ocrSignals.collectorOcrText,
           collectorOcrConfidence: ocrSignals.collectorOcrConfidence,
           copyrightOcrText: ocrSignals.copyrightOcrText,
+          lockedSetCode: this.lockedSetCode,
         },
         this.indexes.printingsIndex,
         this.indexes.setSymbolsIndex,
@@ -850,30 +1245,38 @@ export class ScannerWorkerController {
         disambiguate: tEnd - tOcr,
       };
 
+      const hasStrongQuad = !quad.isGuideFallback && quad.score >= 0.52;
       const result = singleResolution
-        ? this.consensus.push(
-            singleResolution,
-            latencyMs,
-            Date.now(),
-            Boolean(message.isStaticImage),
-          )
+        ? this.consensus.push(singleResolution, latencyMs, nowMs, isStatic, { hasStrongQuad })
         : null;
 
+      if (result && message.rapidMode && !isStatic && singleResolution) {
+        const lockedPIdx = singleResolution.primary.printingIdx;
+        this.rapidLockedOracleIdx =
+          lockedPIdx >= 0 && lockedPIdx < this.indexes.printingsIndex.oracleIdx.length
+            ? this.indexes.printingsIndex.oracleIdx[lockedPIdx]!
+            : null;
+        this.consensus.reset();
+        this.cachedCollectorOcr = null;
+      }
+
       if (message.includeDebugCrop) {
-        const debugCopy = new Uint8Array(rectified.normalized.data).buffer;
+        const debugCopy = new Uint8Array(normalized.data).buffer;
         this.post(
           {
             type: 'SCANNER_FRAME_RESULT',
             requestId: message.requestId,
-            quality: rectified.quality,
-            quad: rectified.quad,
+            quality,
+            quad,
             result,
             droppedForBlur: false,
+            frameWidth: frame.width,
+            frameHeight: frame.height,
             latencyMs,
             stageTimingMs,
             debugNormalizedRgba: debugCopy,
-            debugWidth: rectified.normalized.width,
-            debugHeight: rectified.normalized.height,
+            debugWidth: normalized.width,
+            debugHeight: normalized.height,
           },
           [debugCopy],
         );
@@ -881,10 +1284,12 @@ export class ScannerWorkerController {
         this.post({
           type: 'SCANNER_FRAME_RESULT',
           requestId: message.requestId,
-          quality: rectified.quality,
-          quad: rectified.quad,
+          quality,
+          quad,
           result,
           droppedForBlur: false,
+          frameWidth: frame.width,
+          frameHeight: frame.height,
           latencyMs,
           stageTimingMs,
         });
@@ -927,6 +1332,8 @@ if (isDedicatedWorker) {
 
     if (msg.type === 'SCAN_FRAME' && !msg.isStaticImage) {
       if (activeScanInFlight) {
+        // Close any superseded GPU ImageBitmap so dropped frames never leak memory
+        queuedScanFrame?.bitmap?.close?.();
         queuedScanFrame = msg;
         return;
       }

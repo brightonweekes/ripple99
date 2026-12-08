@@ -279,13 +279,24 @@ export class CameraStreamController {
 }
 
 /**
+ * Returns `true` when the browser supports zero-copy GPU `ImageBitmap` capture transferred
+ * to an `OffscreenCanvas` inside the Scanner Web Worker (eliminates main-thread `getImageData` stalls).
+ */
+export function canUseOffscreenBitmapCapture(): boolean {
+  return (
+    typeof globalThis.createImageBitmap === 'function' &&
+    typeof globalThis.OffscreenCanvas === 'function'
+  );
+}
+
+/**
  * Captures the current `<video>` frame into a bounded `RgbaImageData` buffer using a reusable
- * offscreen/2D canvas (capped at `maxLongEdge` px to keep CV preprocessing under ~15 ms).
+ * offscreen/2D canvas (capped at `maxLongEdge` px, default `640` for 2.25x faster readback).
  */
 export function captureVideoFrameToRgba(
   video: HTMLVideoElement,
   scratchCanvas: HTMLCanvasElement,
-  maxLongEdge = 960,
+  maxLongEdge = 640,
 ): RgbaImageData | null {
   const vw = video.videoWidth;
   const vh = video.videoHeight;
