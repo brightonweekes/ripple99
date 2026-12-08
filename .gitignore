@@ -14,3 +14,7 @@ dist/
 .firebaserc
 *firebase-adminsdk*.json
 service-account*.json
+
+# Local card scanner binary indexes, ONNX models, and physical test photos
+public/scanner-data/
+benchmark-photos/

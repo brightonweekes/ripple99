@@ -6,6 +6,7 @@ function shouldHandleSameOriginUrl(url) {
   const path = url.pathname;
   if (
     path.startsWith('/data/') ||
+    path.startsWith('/scanner-data/') ||
     path.startsWith('/api/') ||
     path.startsWith('/__/') ||
     path.startsWith('/cdn-cgi/') ||

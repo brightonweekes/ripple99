@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   LogIn,
   RefreshCw,
+  ScanLine,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -41,6 +42,7 @@ interface HeaderBarProps {
   onOpenMobileFilters: () => void;
   onOpenDeckDrawer: () => void;
   onOpenDeckManager: () => void;
+  onOpenScanner?: () => void;
   onOpenAudit?: () => void;
   onOpenFriends?: () => void;
   onOpenCloudAuthOrAccount?: () => void;
@@ -66,6 +68,7 @@ export function HeaderBar({
   onOpenMobileFilters,
   onOpenDeckDrawer,
   onOpenDeckManager,
+  onOpenScanner,
   onOpenAudit,
   onOpenFriends,
   onOpenCloudAuthOrAccount,
@@ -235,6 +238,19 @@ export function HeaderBar({
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
+          )}
+
+          {onOpenScanner && (
+            <button
+              type="button"
+              onClick={onOpenScanner}
+              data-testid="header-scan-button"
+              title="Scan physical MTG cards with your camera or a photo"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs font-semibold text-amber-200 transition hover:border-amber-400 hover:bg-amber-500/20 hover:text-amber-100"
+            >
+              <ScanLine className="h-3.5 w-3.5 text-amber-400" />
+              <span>Scan</span>
+            </button>
           )}
 
           {!isHomeView && onOpenAudit && (

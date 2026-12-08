@@ -7,6 +7,12 @@ import {
   type SerializedCompactCard,
 } from '../types/card.js';
 import type { CardListRecord, DeckVisibility, SyncStatus } from '../types/cloud.js';
+import type {
+  CardFinish,
+  PrintingsCacheRecord,
+  ScanHistoryRecord,
+  ScannerBlobRecord,
+} from '../types/scanner.js';
 import type { SyncStatusPayload } from '../types/search.js';
 
 export const DEFAULT_CARD_DB_NAME = 'ripple99';
@@ -51,6 +57,13 @@ export interface CollectionEntryRecord {
   quantity: number;
   foilQuantity?: number;
   forTradeQuantity?: number;
+  /** Optional printing-specific metadata populated by the Physical Card Scanner. */
+  oracleId?: string;
+  scryfallId?: string;
+  setCode?: string;
+  collectorNumber?: string;
+  finish?: CardFinish;
+  lastPriceUsd?: number | null;
   updatedAt: string;
 }
 
@@ -66,6 +79,9 @@ export class MtgCardDatabase extends Dexie {
   collection!: Table<CollectionEntryRecord, string>;
   cardlists!: Table<CardListRecord, string>;
   syncMeta!: Table<SyncMetaRecord, string>;
+  scannerBlobs!: Table<ScannerBlobRecord, string>;
+  printingsCache!: Table<PrintingsCacheRecord, string>;
+  scanHistory!: Table<ScanHistoryRecord, string>;
 
   constructor(name = DEFAULT_CARD_DB_NAME) {
     super(name);
@@ -97,6 +113,18 @@ export class MtgCardDatabase extends Dexie {
             if (deck.deletedAt === undefined) deck.deletedAt = null;
           });
       });
+
+    this.version(3).stores({
+      catalogSnapshots: 'id',
+      meta: 'key',
+      decks: 'id, name, updatedAt, ownerUid, syncStatus, deletedAt',
+      collection: 'cardId, oracleId, scryfallId',
+      cardlists: 'id, name, listType, updatedAt, ownerUid, syncStatus, deletedAt',
+      syncMeta: 'key',
+      scannerBlobs: 'id',
+      printingsCache: 'oracleId, fetchedAt',
+      scanHistory: 'id, oracleId, scryfallId, scannedAt',
+    });
   }
 }
 

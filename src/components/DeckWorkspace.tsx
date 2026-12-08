@@ -13,6 +13,7 @@ import {
   Lock,
   Minus,
   Plus,
+  ScanLine,
   Share2,
   Sparkles,
   Trash2,
@@ -82,6 +83,7 @@ interface DeckWorkspaceProps {
   onQuickFilterRole: (role: FunctionalRole | 'lands') => void;
   onOpenDeckManager: (tab: 'decks' | 'import-export' | 'share') => void;
   onOpenBudgetSwaps?: (targetCardId?: string | null) => void;
+  onOpenScanner?: () => void;
   onChooseCommander: () => void;
   onInspectCard: (card: CompactCard) => void;
 }
@@ -210,6 +212,7 @@ export function DeckWorkspace({
   onQuickFilterRole,
   onOpenDeckManager,
   onOpenBudgetSwaps,
+  onOpenScanner,
   onChooseCommander,
   onInspectCard,
 }: DeckWorkspaceProps) {
@@ -416,6 +419,18 @@ export function DeckWorkspace({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
+          {onOpenScanner && (
+            <button
+              type="button"
+              onClick={onOpenScanner}
+              title="Scan physical cards directly into your deck or session tray"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 font-semibold text-amber-200 transition hover:bg-amber-500/25"
+            >
+              <ScanLine className="h-3.5 w-3.5 text-amber-300" />
+              Scan Cards
+            </button>
+          )}
+
           {onOpenBudgetSwaps && (
             <button
               type="button"

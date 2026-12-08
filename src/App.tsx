@@ -1,5 +1,5 @@
 import { AlertTriangle, CheckCircle2, RefreshCw, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildSharedDeckUrl,
   humanizeCloudError,
@@ -57,6 +57,8 @@ import type { CompactCard, FunctionalRole, ManaColor } from './types/card.js';
 import type { CloudDeckRecord } from './types/cloud.js';
 import type { DeckCardEntry, DeckDraft, ViewMode, WorkspaceTab } from './types/deck.js';
 import type { RippleMode, ScoredCardMatch } from './types/search.js';
+
+const CardScannerModal = lazy(() => import('./components/CardScannerModal.js'));
 
 function stripUrlQueryParams(...keys: string[]): void {
   if (typeof window === 'undefined') return;
@@ -219,6 +221,7 @@ export function App() {
   const [deckDrawerOpen, setDeckDrawerOpen] = useState(false);
   const [deckManagerTab, setDeckManagerTab] = useState<DeckManagerTab | null>(null);
   const [auditModalOpen, setAuditModalOpen] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
   const [budgetSwapModalState, setBudgetSwapModalState] = useState<{
     open: boolean;
     targetCardId: string | null;
@@ -1281,6 +1284,7 @@ export function App() {
           onOpenMobileFilters={() => setMobileFiltersOpen(true)}
           onOpenDeckDrawer={() => setDeckDrawerOpen(true)}
           onOpenDeckManager={() => setDeckManagerTab('decks')}
+          onOpenScanner={() => setScannerOpen(true)}
           onOpenAudit={() => setAuditModalOpen(true)}
           onOpenFriends={handleOpenFriendsModal}
           onOpenCloudAuthOrAccount={handleOpenCloudAuthOrAccount}
@@ -1438,6 +1442,7 @@ export function App() {
           onOpenBudgetSwaps={(targetCardId) =>
             setBudgetSwapModalState({ open: true, targetCardId: targetCardId ?? null })
           }
+          onOpenScanner={() => setScannerOpen(true)}
           onChooseCommander={handleChooseCommander}
           onInspectCard={handleInspectRawCard}
         />
@@ -1657,6 +1662,32 @@ export function App() {
         }}
         onDismiss={dismissSharedDeckBanner}
       />
+
+      {/* Strictly Lazy-Loaded On-Device MTG Card Scanner Modal */}
+      {scannerOpen && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-sm">
+              <div className="flex items-center gap-2.5 rounded-2xl border border-slate-800 bg-slate-900 px-5 py-3 text-xs font-semibold text-slate-200 shadow-2xl">
+                <RefreshCw className="h-4 w-4 animate-spin text-amber-400" />
+                Loading card scanner...
+              </div>
+            </div>
+          }
+        >
+          <CardScannerModal
+            open={scannerOpen}
+            activeDeck={deck}
+            getCardQuantity={getCardQuantity}
+            resolveCards={resolveCards}
+            suppressEscapeClose={Boolean(inspectedMatch)}
+            onAddCard={addCard}
+            onInspectCard={handleInspectRawCard}
+            onNotify={(message, isError) => setCloudNotice({ message, isError })}
+            onClose={() => setScannerOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Detailed Card Inspection Modal */}
       <CardDetailModal
