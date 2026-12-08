@@ -245,6 +245,21 @@ describe('Phase 2 — Dexie v3 Schema, Lazy Scanner Asset Sync & Live Scryfall P
 
     const progressEvents: ScannerAssetProgress[] = [];
 
+    // 0. SPA HTML fallback (e.g. Cloudflare Pages before R2 is configured) produces a clean user-facing error
+    const htmlFallbackFetch = vi.fn(async () =>
+      new Response('<!doctype html><html><body>Ripple99</body></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      }),
+    ) as unknown as typeof fetch;
+    await expect(
+      syncScannerAssets({
+        db: createTestDb('html-fallback'),
+        baseUrl: '/scanner-data',
+        fetchImpl: htmlFallbackFetch,
+      }),
+    ).rejects.toThrow(/Card scanner data is not available on this server yet/i);
+
     // 1. Cold start: downloads manifest + all 3 shards
     const first = await syncScannerAssets({
       db,

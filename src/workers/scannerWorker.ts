@@ -187,6 +187,13 @@ export class ScannerWorkerController {
     private readonly ops: ScannerWorkerOps = DEFAULT_WORKER_OPS,
   ) {}
 
+  private static isWasmInitError(err: unknown): boolean {
+    const msg = err instanceof Error ? err.message : String(err);
+    return /initWasm|initializeWebAssembly|wasm backend|\[wasm\]|ort-wasm|dynamically imported module/i.test(
+      msg,
+    );
+  }
+
   private async createOptimizedSession(
     runtime: LoadedScannerRuntime,
     modelBuffer: ArrayBuffer,
@@ -205,13 +212,32 @@ export class ScannerWorkerController {
       })) as unknown as OnnxSessionLike;
       return { session, provider: providers[0] ?? 'wasm' };
     } catch (primaryErr) {
-      // If WebGPU session creation fails on a quirky mobile GPU driver, retry cleanly on WASM SIMD
-      if (providers.includes('webgpu') && providers.includes('wasm')) {
-        const session = (await runtime.ort.InferenceSession.create(modelBuffer, {
-          ...baseOpts,
-          executionProviders: ['wasm'],
-        })) as unknown as OnnxSessionLike;
-        return { session, provider: 'wasm' };
+      // If WebGPU session creation fails on a quirky GPU driver (not WASM init itself),
+      // retry cleanly on WASM SIMD. Never mask a WASM init error with a secondary
+      // "previous call to 'initWasm()' failed" error.
+      if (
+        providers.includes('webgpu') &&
+        providers.includes('wasm') &&
+        !ScannerWorkerController.isWasmInitError(primaryErr)
+      ) {
+        try {
+          const session = (await runtime.ort.InferenceSession.create(modelBuffer, {
+            ...baseOpts,
+            executionProviders: ['wasm'],
+          })) as unknown as OnnxSessionLike;
+          return { session, provider: 'wasm' };
+        } catch (fallbackErr) {
+          const fallbackMsg =
+            fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
+          if (
+            /previous call to ['"]?(?:initWasm|initializeWebAssembly)\(\)['"]? failed/i.test(
+              fallbackMsg,
+            )
+          ) {
+            throw primaryErr;
+          }
+          throw fallbackErr;
+        }
       }
       throw primaryErr;
     }
@@ -261,9 +287,13 @@ export class ScannerWorkerController {
 
       let requiredVisionError: string | undefined;
 
-      // Load Vision & OCR model assets in parallel for minimal cold-start latency
-      const visionTask = (async () => {
-        if (!needsOnnxVision) return;
+      // Download Vision & OCR model assets in parallel for minimal cold-start latency,
+      // then initialize ORT sessions sequentially so onnxruntime-web's internal
+      // initWasm() is never called concurrently or masked by optional OCR failures.
+      const visionDownloadTask = (async (): Promise<
+        { buffer: ArrayBuffer } | { error: unknown } | null
+      > => {
+        if (!needsOnnxVision) return null;
         try {
           const visionRelPath = modelsManifest?.vision?.path ?? SCANNER_ASSET_PATHS.visionModel;
           const visionVersion = modelsManifest?.vision?.sha256?.slice(0, 12) ?? version;
@@ -271,23 +301,15 @@ export class ScannerWorkerController {
             baseUrl,
             version: visionVersion,
           });
-          const created = await this.createOptimizedSession(runtime, buffer);
-          this.visionSession = created.session;
-          this.activeProvider = created.provider;
-          this.visionProfile = resolveVisionModelProfile(embedderModelId, modelsManifest);
-          const tensorLen = 3 * this.visionProfile.inputSize * this.visionProfile.inputSize;
-          this.visionTensorBuffer = new Float32Array(tensorLen);
-        } catch (err) {
-          this.visionSession = null;
-          this.visionProfile = null;
-          this.visionTensorBuffer = null;
-          requiredVisionError =
-            err instanceof Error ? err.message : 'Failed to initialize ONNX vision model.';
-          console.warn('[Ripple99 Scanner] Failed to load ONNX Vision model:', err);
+          return { buffer };
+        } catch (error) {
+          return { error };
         }
       })();
 
-      const ocrTask = (async () => {
+      const ocrDownloadTask = (async (): Promise<
+        { ocrBuf: ArrayBuffer; alphabet: string[] } | { error: unknown }
+      > => {
         try {
           const ocrRelPath = modelsManifest?.ocr?.path ?? SCANNER_ASSET_PATHS.ocrModel;
           const dictRelPath = modelsManifest?.ocr?.dictPath ?? SCANNER_ASSET_PATHS.ocrDict;
@@ -297,21 +319,71 @@ export class ScannerWorkerController {
             this.ops.fetchModel(dictRelPath, { baseUrl, version: ocrVersion }),
           ]);
           const dictText = new TextDecoder('utf-8').decode(new Uint8Array(dictBuf));
-          this.ocrAlphabet = parseOcrDictionaryText(dictText);
-          const created = await this.createOptimizedSession(runtime, ocrBuf);
-          this.ocrSession = created.session;
-          this.ocrSupportsBatch = true;
-          if (this.activeProvider === 'none') {
-            this.activeProvider = created.provider;
-          }
-        } catch (err) {
-          this.ocrSession = null;
-          this.ocrAlphabet = [];
-          console.warn('[Ripple99 Scanner] Optional ONNX OCR unavailable:', err);
+          return { ocrBuf, alphabet: parseOcrDictionaryText(dictText) };
+        } catch (error) {
+          return { error };
         }
       })();
 
-      await Promise.all([visionTask, ocrTask]);
+      const [visionDownload, ocrDownload] = await Promise.all([
+        visionDownloadTask,
+        ocrDownloadTask,
+      ]);
+
+      if (visionDownload !== null) {
+        if ('error' in visionDownload) {
+          this.visionSession = null;
+          this.visionProfile = null;
+          this.visionTensorBuffer = null;
+          requiredVisionError =
+            visionDownload.error instanceof Error
+              ? visionDownload.error.message
+              : 'Failed to download ONNX vision model.';
+          console.warn(
+            '[Ripple99 Scanner] Failed to load ONNX Vision model:',
+            visionDownload.error,
+          );
+        } else {
+          try {
+            const created = await this.createOptimizedSession(runtime, visionDownload.buffer);
+            this.visionSession = created.session;
+            this.activeProvider = created.provider;
+            this.visionProfile = resolveVisionModelProfile(embedderModelId, modelsManifest);
+            const tensorLen = 3 * this.visionProfile.inputSize * this.visionProfile.inputSize;
+            this.visionTensorBuffer = new Float32Array(tensorLen);
+          } catch (err) {
+            this.visionSession = null;
+            this.visionProfile = null;
+            this.visionTensorBuffer = null;
+            requiredVisionError =
+              err instanceof Error ? err.message : 'Failed to initialize ONNX vision model.';
+            console.warn('[Ripple99 Scanner] Failed to load ONNX Vision model:', err);
+          }
+        }
+      }
+
+      if (!requiredVisionError) {
+        if ('error' in ocrDownload) {
+          this.ocrSession = null;
+          this.ocrAlphabet = [];
+          console.warn('[Ripple99 Scanner] Optional ONNX OCR unavailable:', ocrDownload.error);
+        } else {
+          try {
+            const created = await this.createOptimizedSession(runtime, ocrDownload.ocrBuf);
+            this.ocrSession = created.session;
+            this.ocrAlphabet = ocrDownload.alphabet;
+            this.ocrSupportsBatch = true;
+            if (this.activeProvider === 'none') {
+              this.activeProvider = created.provider;
+            }
+          } catch (err) {
+            this.ocrSession = null;
+            this.ocrAlphabet = [];
+            console.warn('[Ripple99 Scanner] Optional ONNX OCR unavailable:', err);
+          }
+        }
+      }
+
       return { requiredVisionError };
     } catch (err) {
       // Gracefully operate in descriptor mode ONLY if index is a descriptor index;

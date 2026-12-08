@@ -651,4 +651,161 @@ describe('ONNX Vision & Mobile OCR Pipeline — Models, Lighting Resilience & Ca
 
     await visionSession.release?.();
   });
+
+  it('serializes Vision and OCR InferenceSession.create() calls and preserves root-cause WASM init errors', async () => {
+    const idBytes = new Uint8Array(16);
+    writeUuidBytes('a1b2c3d4-e5f6-4789-abcd-012345678901', idBytes, 0);
+    const printingsIndex: ScannerPrintingsIndex = {
+      schemaVersion: SCANNER_BINARY_SCHEMA_VERSION,
+      sets: [{ setCode: 'cmm', setName: 'Commander Masters', releaseYear: 2023, setTypeCode: 3 }],
+      oracles: [{ oracleId: '11111111-1111-4111-8111-111111111111', name: 'Sol Ring', flags: ORACLE_FLAG.COMMANDER_LEGAL }],
+      scryfallIdBytes: idBytes,
+      oracleIdx: new Uint32Array([0]),
+      artIdx: new Uint32Array([0]),
+      setIdx: new Uint16Array([0]),
+      releaseYear: new Uint16Array([2023]),
+      borderCode: new Uint8Array([BORDER_CODE.black]),
+      frameEra: new Uint8Array([FRAME_ERA['2015']]),
+      treatmentFlags: new Uint16Array([PRINTING_FLAG.HAS_NONFOIL]),
+      priceUsdCents: new Uint32Array([150]),
+      priceFoilCents: new Uint32Array([PRICE_CENTS_UNKNOWN]),
+      priceEtchedCents: new Uint32Array([PRICE_CENTS_UNKNOWN]),
+      collectorNumbers: ['328'],
+      artworkCount: 1,
+    };
+    const artVectorsIndex: ScannerArtVectorsIndex = {
+      schemaVersion: SCANNER_BINARY_SCHEMA_VERSION,
+      vectorDim: 4,
+      modelId: 'mobileclip-s0-fp16-v1',
+      oracleIdx: new Uint32Array([0]),
+      representativePrintingIdx: new Uint32Array([0]),
+      faceIndex: new Uint8Array([0]),
+      vectors: new Int8Array([127, 0, 0, 0]),
+    };
+    const setSymbolsIndex: ScannerSetSymbolsIndex = {
+      schemaVersion: SCANNER_BINARY_SCHEMA_VERSION,
+      descriptorDim: 4,
+      setCodes: ['cmm'],
+      descriptors: new Int8Array([127, 0, 0, 0]),
+    };
+    const loaded: LoadedScannerIndexes = {
+      manifest: {
+        schemaVersion: SCANNER_BINARY_SCHEMA_VERSION,
+        version: 'v-serial-test',
+        generatedAt: '2026-12-08T00:00:00.000Z',
+        scryfallUpdatedAt: '2026-12-08T00:00:00.000Z',
+        embedderModelId: 'mobileclip-s0-fp16-v1',
+        vectorDim: 4,
+        setSymbolDim: 4,
+        counts: { oracles: 1, printings: 1, artworks: 1, setSymbols: 1 },
+        files: {
+          printings: { path: 'scanner-printings.bin', sha256: 'a', bytes: 1 },
+          artVectors: { path: 'scanner-art-vectors.bin', sha256: 'b', bytes: 1 },
+          setSymbols: { path: 'scanner-set-symbols.bin', sha256: 'c', bytes: 1 },
+        },
+      },
+      printingsIndex,
+      artVectorsIndex,
+      setSymbolsIndex,
+      fromCache: true,
+      loadTimeMs: 1,
+    };
+
+    // Case 1: OCR downloads faster than Vision, yet Vision session MUST initialize first
+    // and never concurrently with OCR (preventing ORT's "multiple calls to initWasm()").
+    let activeCreates = 0;
+    let maxConcurrentCreates = 0;
+    const createdModelTags: number[] = [];
+    const fakeOrtSerial = {
+      Tensor: class {},
+      InferenceSession: {
+        create: vi.fn(async (buf: ArrayBuffer) => {
+          activeCreates++;
+          maxConcurrentCreates = Math.max(maxConcurrentCreates, activeCreates);
+          const tag = new Uint8Array(buf)[0] ?? 0;
+          createdModelTags.push(tag);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          activeCreates--;
+          return { inputNames: ['x'], outputNames: ['y'], run: vi.fn(async () => ({})) };
+        }),
+      },
+    };
+
+    const posted1: ScannerWorkerResponse[] = [];
+    const controller1 = new ScannerWorkerController((msg) => posted1.push(msg), {
+      syncAssets: async () => loaded,
+      loadRuntime: async () => ({
+        ort: fakeOrtSerial as unknown as Awaited<
+          ReturnType<typeof import('../scanner/lazyScannerRuntime.js').loadOnnxRuntime>
+        >['ort'],
+        executionProviders: ['webgpu', 'wasm'],
+        wasmPaths: '/scanner-data/wasm/',
+      }),
+      fetchModel: async (rel) => {
+        if (rel.endsWith('models-manifest.json')) throw new Error('missing manifest');
+        if (rel.endsWith('vision-encoder-int8.onnx')) {
+          await new Promise((resolve) => setTimeout(resolve, 15));
+          return { buffer: new Uint8Array([1]).buffer, fromCache: true };
+        }
+        if (rel.endsWith('ocr-rec-int8.onnx')) {
+          return { buffer: new Uint8Array([2]).buffer, fromCache: true };
+        }
+        return { buffer: new TextEncoder().encode('A\nB\n').buffer, fromCache: true };
+      },
+    });
+
+    await controller1.handleMessage({ type: 'INIT_SCANNER', enableOnnxModels: true });
+    expect(maxConcurrentCreates).toBe(1);
+    expect(createdModelTags).toEqual([1, 2]);
+    const ready1 = posted1.find((m) => m.type === 'SCANNER_READY');
+    expect(ready1?.type === 'SCANNER_READY' && ready1.onnxVisionEnabled).toBe(true);
+    expect(ready1?.type === 'SCANNER_READY' && ready1.onnxOcrEnabled).toBe(true);
+
+    // Case 2: WASM module load error must NOT be masked by a retry throwing "previous call to 'initWasm()' failed."
+    let failCalls = 0;
+    const fakeOrtWasmFail = {
+      Tensor: class {},
+      InferenceSession: {
+        create: vi.fn(async () => {
+          failCalls++;
+          if (failCalls === 1) {
+            throw new Error(
+              'Failed to fetch dynamically imported module: https://pub-example.r2.dev/wasm/ort-wasm-simd-threaded.jsep.mjs',
+            );
+          }
+          throw new Error("no available backend found. ERR: [wasm] Error: previous call to 'initWasm()' failed.");
+        }),
+      },
+    };
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const posted2: ScannerWorkerResponse[] = [];
+      const controller2 = new ScannerWorkerController((msg) => posted2.push(msg), {
+        syncAssets: async () => loaded,
+        loadRuntime: async () => ({
+          ort: fakeOrtWasmFail as unknown as Awaited<
+            ReturnType<typeof import('../scanner/lazyScannerRuntime.js').loadOnnxRuntime>
+          >['ort'],
+          executionProviders: ['webgpu', 'wasm'],
+          wasmPaths: 'https://pub-example.r2.dev/wasm/',
+        }),
+        fetchModel: async (rel) => {
+          if (rel.endsWith('models-manifest.json')) throw new Error('missing manifest');
+          return { buffer: new Uint8Array([1]).buffer, fromCache: true };
+        },
+      });
+
+      await controller2.handleMessage({ type: 'INIT_SCANNER', enableOnnxModels: true });
+      const errMsg = posted2.find((m) => m.type === 'SCANNER_ERROR');
+      expect(errMsg?.type).toBe('SCANNER_ERROR');
+      if (errMsg?.type === 'SCANNER_ERROR') {
+        expect(errMsg.message).toContain('Failed to fetch dynamically imported module');
+        expect(errMsg.message).not.toContain("previous call to 'initWasm()' failed");
+      }
+      expect(failCalls).toBe(1);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
 });

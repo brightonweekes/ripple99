@@ -245,6 +245,7 @@ export function formatScanHistoryAsCsv(records: readonly ScanHistoryRecord[]): s
  */
 export function getScannerCoachingState(args: {
   isWorkerReady: boolean;
+  workerError?: string | null;
   cameraState: string;
   activeResult: ScannedPrintingResult | null;
   lastQuality: FrameQualityMetrics | null;
@@ -257,6 +258,9 @@ export function getScannerCoachingState(args: {
     return { tone: 'amber', message: 'Analyzing uploaded photo...' };
   }
   if (!args.isWorkerReady) {
+    if (args.workerError) {
+      return { tone: 'rose', message: 'Scanner data unavailable — tap Retry' };
+    }
     return { tone: 'neutral', message: 'Loading offline card index...' };
   }
   if (args.activeResult) {

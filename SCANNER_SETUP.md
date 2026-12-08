@@ -67,9 +67,30 @@ Cloudflare R2's free tier includes **10 GB storage**, **10 million Class B reads
    * Go to **Cloudflare Pages → `ripple99` → Settings → Environment variables**.
    * Add `VITE_SCANNER_ASSET_BASE_URL` = `https://pub-<your-hash>.r2.dev` (no trailing slash) for **Production** (and Preview if desired).
    * Redeploy Cloudflare Pages.
-5. **Upload Headers (Recommended):**
-   * `scanner-manifest.json`: `Cache-Control: public, max-age=60, must-revalidate`
-   * All `.bin`, `.onnx`, `.txt`, `.wasm` files (requested with `?v=<hash>`): `Cache-Control: public, max-age=31536000, immutable`
+5. **Upload Assets & Headers (Important — Explicit MIME Types):**
+   * `scanner-manifest.json`: `Content-Type: application/json`, `Cache-Control: public, max-age=60, must-revalidate`
+   * `wasm/*.mjs`: **`Content-Type: text/javascript`** *(required for browser ES module `import()`; omitting `--content-type` in Wrangler leaves MIME blank and breaks WASM init)*, `Cache-Control: public, max-age=31536000, immutable`
+   * `wasm/*.wasm`: **`Content-Type: application/wasm`**, `Cache-Control: public, max-age=31536000, immutable`
+   * `models/models-manifest.json`: `Content-Type: application/json`, `Cache-Control: public, max-age=31536000, immutable`
+   * `models/ocr-dict.txt`: `Content-Type: text/plain; charset=utf-8`, `Cache-Control: public, max-age=31536000, immutable`
+   * All `.bin` and `.onnx` files (requested with `?v=<hash>`): `Content-Type: application/octet-stream`, `Cache-Control: public, max-age=31536000, immutable`
+
+   Example one-shot upload with Wrangler:
+   ```bash
+   BUCKET="ripple99-scanner-assets"
+   npx wrangler r2 object put "$BUCKET/scanner-manifest.json" --file=public/scanner-data/scanner-manifest.json --content-type="application/json" --cache-control="public, max-age=60, must-revalidate" --remote
+   npx wrangler r2 object put "$BUCKET/models/models-manifest.json" --file=public/scanner-data/models/models-manifest.json --content-type="application/json" --cache-control="public, max-age=31536000, immutable" --remote
+   npx wrangler r2 object put "$BUCKET/models/ocr-dict.txt" --file=public/scanner-data/models/ocr-dict.txt --content-type="text/plain; charset=utf-8" --cache-control="public, max-age=31536000, immutable" --remote
+   for f in scanner-printings.bin scanner-art-vectors.bin scanner-set-symbols.bin models/vision-encoder-int8.onnx models/ocr-rec-int8.onnx; do
+     npx wrangler r2 object put "$BUCKET/$f" --file="public/scanner-data/$f" --content-type="application/octet-stream" --cache-control="public, max-age=31536000, immutable" --remote
+   done
+   for f in wasm/ort-wasm-simd-threaded.mjs wasm/ort-wasm-simd-threaded.jsep.mjs; do
+     npx wrangler r2 object put "$BUCKET/$f" --file="public/scanner-data/$f" --content-type="text/javascript" --cache-control="public, max-age=31536000, immutable" --remote
+   done
+   for f in wasm/ort-wasm-simd-threaded.wasm wasm/ort-wasm-simd-threaded.jsep.wasm; do
+     npx wrangler r2 object put "$BUCKET/$f" --file="public/scanner-data/$f" --content-type="application/wasm" --cache-control="public, max-age=31536000, immutable" --remote
+   done
+   ```
 
 ---
 

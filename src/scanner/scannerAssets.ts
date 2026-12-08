@@ -166,12 +166,25 @@ export async function syncScannerAssets(
     const resp = await fetchImpl(manifestUrl, { cache: 'no-cache' });
     if (!resp.ok) {
       throw new Error(
-        `Failed to fetch scanner-manifest.json (${resp.status} ${resp.statusText})`,
+        `Card scanner data could not be reached (${resp.status}). Please try again later.`,
       );
     }
-    const raw: unknown = await resp.json();
+    const contentType = resp.headers?.get?.('content-type')?.toLowerCase() ?? '';
+    const bodyText = await resp.text();
+    const trimmed = bodyText.trimStart();
+    if (contentType.includes('text/html') || trimmed.startsWith('<')) {
+      throw new Error(
+        'Card scanner data is not available on this server yet. Please check back soon or try again later.',
+      );
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(bodyText);
+    } catch {
+      throw new Error('Card scanner data appears incomplete or invalid. Please tap Retry.');
+    }
     if (!isValidScannerManifest(raw)) {
-      throw new Error('Invalid scanner-manifest.json payload.');
+      throw new Error('Card scanner data is in an unrecognized format. Please tap Retry.');
     }
     return raw;
   };

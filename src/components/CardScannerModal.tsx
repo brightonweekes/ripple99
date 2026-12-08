@@ -1088,6 +1088,7 @@ export function CardScannerModal({
     () =>
       getScannerCoachingState({
         isWorkerReady: session.isWorkerReady,
+        workerError: session.workerError,
         cameraState: camera.state,
         activeResult: session.activeResult,
         lastQuality: session.lastQuality,
@@ -1099,6 +1100,7 @@ export function CardScannerModal({
       session.isProcessingStatic,
       session.isWorkerReady,
       session.lastQuality,
+      session.workerError,
     ],
   );
 
@@ -1248,9 +1250,15 @@ export function CardScannerModal({
 
   if (!open) return null;
 
+  const isLocalHost =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+
   const isManifestMissingError =
+    isLocalHost &&
     Boolean(session.workerError) &&
     (session.workerError?.includes('404') ||
+      session.workerError?.toLowerCase().includes('not available') ||
       session.workerError?.toLowerCase().includes('manifest'));
 
   return (
@@ -1411,7 +1419,7 @@ export function CardScannerModal({
                 <div className="flex items-start gap-2 text-rose-200">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
                   <div className="space-y-1">
-                    <p className="font-semibold">Scanner index unavailable: {session.workerError}</p>
+                    <p className="font-semibold">{session.workerError}</p>
                     {isManifestMissingError && (
                       <p className="text-[11px] text-slate-300">
                         Running locally? Build a local dev index with{' '}
@@ -1482,7 +1490,9 @@ export function CardScannerModal({
                           ? 'border-emerald-400/60 bg-emerald-950/85 text-emerald-200'
                           : coaching.tone === 'amber'
                             ? 'border-amber-400/60 bg-amber-950/85 text-amber-200'
-                            : 'border-slate-700/80 bg-slate-950/80 text-slate-200'
+                            : coaching.tone === 'rose'
+                              ? 'border-rose-400/60 bg-rose-950/85 text-rose-200'
+                              : 'border-slate-700/80 bg-slate-950/80 text-slate-200'
                       }`}
                     >
                       {coaching.message}

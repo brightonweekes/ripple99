@@ -74,14 +74,36 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET_NAME }}
         run: |
           aws s3 cp public/scanner-data/scanner-printings.bin "s3://${R2_BUCKET}/scanner-printings.bin" \
-            --endpoint-url "$R2_ENDPOINT" --cache-control "public, max-age=31536000, immutable"
+            --endpoint-url "$R2_ENDPOINT" --content-type "application/octet-stream" \
+            --cache-control "public, max-age=31536000, immutable"
           aws s3 cp public/scanner-data/scanner-art-vectors.bin "s3://${R2_BUCKET}/scanner-art-vectors.bin" \
-            --endpoint-url "$R2_ENDPOINT" --cache-control "public, max-age=31536000, immutable"
+            --endpoint-url "$R2_ENDPOINT" --content-type "application/octet-stream" \
+            --cache-control "public, max-age=31536000, immutable"
           aws s3 cp public/scanner-data/scanner-set-symbols.bin "s3://${R2_BUCKET}/scanner-set-symbols.bin" \
-            --endpoint-url "$R2_ENDPOINT" --cache-control "public, max-age=31536000, immutable"
-          aws s3 sync public/scanner-data/models "s3://${R2_BUCKET}/models" \
-            --endpoint-url "$R2_ENDPOINT" --cache-control "public, max-age=31536000, immutable"
-          aws s3 sync public/scanner-data/wasm "s3://${R2_BUCKET}/wasm" \
-            --endpoint-url "$R2_ENDPOINT" --cache-control "public, max-age=31536000, immutable"
+            --endpoint-url "$R2_ENDPOINT" --content-type "application/octet-stream" \
+            --cache-control "public, max-age=31536000, immutable"
+          aws s3 cp public/scanner-data/models/models-manifest.json "s3://${R2_BUCKET}/models/models-manifest.json" \
+            --endpoint-url "$R2_ENDPOINT" --content-type "application/json" \
+            --cache-control "public, max-age=31536000, immutable"
+          aws s3 cp public/scanner-data/models/vision-encoder-int8.onnx "s3://${R2_BUCKET}/models/vision-encoder-int8.onnx" \
+            --endpoint-url "$R2_ENDPOINT" --content-type "application/octet-stream" \
+            --cache-control "public, max-age=31536000, immutable"
+          aws s3 cp public/scanner-data/models/ocr-rec-int8.onnx "s3://${R2_BUCKET}/models/ocr-rec-int8.onnx" \
+            --endpoint-url "$R2_ENDPOINT" --content-type "application/octet-stream" \
+            --cache-control "public, max-age=31536000, immutable"
+          aws s3 cp public/scanner-data/models/ocr-dict.txt "s3://${R2_BUCKET}/models/ocr-dict.txt" \
+            --endpoint-url "$R2_ENDPOINT" --content-type "text/plain; charset=utf-8" \
+            --cache-control "public, max-age=31536000, immutable"
+          for f in public/scanner-data/wasm/*.mjs; do
+            aws s3 cp "$f" "s3://${R2_BUCKET}/wasm/$(basename "$f")" \
+              --endpoint-url "$R2_ENDPOINT" --content-type "text/javascript" \
+              --cache-control "public, max-age=31536000, immutable"
+          done
+          for f in public/scanner-data/wasm/*.wasm; do
+            aws s3 cp "$f" "s3://${R2_BUCKET}/wasm/$(basename "$f")" \
+              --endpoint-url "$R2_ENDPOINT" --content-type "application/wasm" \
+              --cache-control "public, max-age=31536000, immutable"
+          done
           aws s3 cp public/scanner-data/scanner-manifest.json "s3://${R2_BUCKET}/scanner-manifest.json" \
-            --endpoint-url "$R2_ENDPOINT" --cache-control "public, max-age=60, must-revalidate"
+            --endpoint-url "$R2_ENDPOINT" --content-type "application/json" \
+            --cache-control "public, max-age=60, must-revalidate"

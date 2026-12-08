@@ -458,5 +458,20 @@ describe('Phase 5: Card Scanner UI, Lazy Entry Points & Workflow', () => {
         isProcessingStatic: false,
       }).message,
     ).toBe('Tilt slightly to reduce glare');
+
+    // Never leave the camera pill stuck on "Loading offline card index..." after an init error
+    expect(
+      getScannerCoachingState({
+        isWorkerReady: false,
+        workerError: 'Card scanner data is not available on this server yet.',
+        cameraState: 'active',
+        activeResult: null,
+        lastQuality: null,
+        isProcessingStatic: false,
+      }),
+    ).toEqual({
+      tone: 'rose',
+      message: 'Scanner data unavailable — tap Retry',
+    });
   });
 });
