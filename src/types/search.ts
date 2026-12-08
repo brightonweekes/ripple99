@@ -9,6 +9,8 @@ import type {
 export type ColorMatchMode = 'identity-lock' | 'exact' | 'include' | 'at-most';
 export type CmcOperator = '=' | '<=' | '>=' | '<' | '>';
 export type RippleMode = 'all' | 'enablers' | 'payoffs' | 'hidden-gems';
+export type CollectionFilterMode = 'off' | 'in' | 'not-in';
+export type CommanderAnalyzerMode = 'owned-commanders' | 'discover-unowned';
 export type SortOption =
   | 'edhrec'
   | 'synergy'
@@ -38,6 +40,8 @@ export interface SearchFilter {
   commanderOnly: boolean;
   partnerType: PartnerCategory | null;
   maxPriceUsd: number | null;
+  collectionFilterMode?: CollectionFilterMode;
+  collectionIds?: string[];
   sortBy: SortOption;
   page: number;
   pageSize: number;
@@ -63,6 +67,8 @@ export const DEFAULT_SEARCH_FILTER: SearchFilter = {
   commanderOnly: false,
   partnerType: null,
   maxPriceUsd: null,
+  collectionFilterMode: 'off',
+  collectionIds: [],
   sortBy: 'edhrec',
   page: 1,
   pageSize: 48,
@@ -105,6 +111,39 @@ export interface BudgetSwapScanResponse {
   executionTimeMs: number;
 }
 
+export interface CommanderBuildCandidate {
+  commander: CompactCard;
+  isOwnedCommander: boolean;
+  readinessScore: number;
+  ownedLegalPoolCount: number;
+  ownedSynergyCount: number;
+  ownedRoleCounts: {
+    ramp: number;
+    draw: number;
+    removal: number;
+    wipe: number;
+    protection: number;
+    lands: number;
+  };
+  topOwnedSynergyCards: CompactCard[];
+  matchedThemes: string[];
+}
+
+export interface AnalyzeBuildCommandersRequest {
+  collectionIds: string[];
+  mode: CommanderAnalyzerMode;
+  colorIdentity?: ManaColor[] | null;
+  maxCommanderPriceUsd?: number | null;
+  limit?: number;
+}
+
+export interface AnalyzeBuildCommandersResponse {
+  requestId: number;
+  candidates: CommanderBuildCandidate[];
+  ownedPoolSize: number;
+  executionTimeMs: number;
+}
+
 export interface SearchResponsePayload {
   requestId: number;
   matches: ScoredCardMatch[];
@@ -140,6 +179,16 @@ export type WorkerRequestMessage =
   | { type: 'SEARCH'; requestId: number; filter: SearchFilter }
   | { type: 'ONEOFF_SEARCH'; requestId: number; filter: SearchFilter }
   | { type: 'FIND_BUDGET_SWAPS'; requestId: number; request: BudgetSwapScanRequest }
+  | {
+      type: 'SET_COLLECTION_INDEX';
+      oracleIdsByCollection: Record<string, string[]>;
+      allOwnedOracleIds: string[];
+    }
+  | {
+      type: 'ANALYZE_BUILD_COMMANDERS';
+      requestId: number;
+      request: AnalyzeBuildCommandersRequest;
+    }
   | { type: 'GET_BY_IDS'; requestId: number; ids: string[] }
   | { type: 'RESOLVE_CARDS'; requestId: number; ids?: string[]; names?: string[] }
   | { type: 'FORCE_RESYNC'; baseUrl?: string };
@@ -149,6 +198,7 @@ export type WorkerResponseMessage =
   | { type: 'SEARCH_RESULT'; payload: SearchResponsePayload }
   | { type: 'ONEOFF_SEARCH_RESULT'; payload: SearchResponsePayload }
   | { type: 'BUDGET_SWAPS_RESULT'; payload: BudgetSwapScanResponse }
+  | { type: 'BUILD_COMMANDERS_RESULT'; payload: AnalyzeBuildCommandersResponse }
   | { type: 'CARDS_BY_IDS_RESULT'; requestId: number; cards: CompactCard[] }
   | {
       type: 'RESOLVE_CARDS_RESULT';

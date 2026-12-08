@@ -228,7 +228,8 @@ service cloud.firestore {
           'ownerUid',
           'ownerHandle',
           'updatedAt',
-          'decks'
+          'decks',
+          'collections'
         ])
         && data.ownerUid is string
         && data.ownerUid == ownerUid
@@ -238,7 +239,8 @@ service cloud.firestore {
         && callerOwnsHandle(data.ownerHandle)
         && isTimestampString(data.updatedAt)
         && data.decks is list
-        && data.decks.size() <= 200;
+        && data.decks.size() <= 200
+        && (!('collections' in data) || (data.collections is list && data.collections.size() <= 100));
     }
 
     // Strict schema & field-size guardrails keep deck documents well under ~35 KB
@@ -410,6 +412,139 @@ service cloud.firestore {
         );
     }
 
+    function isValidCollectionDoc(collectionId, data) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'ownerHandle',
+          'name',
+          'kind',
+          'countsAsOwned',
+          'bucketCount',
+          'totalCards',
+          'uniqueItems',
+          'estimatedUsd',
+          'visibility',
+          'sharedWithUids',
+          'revision',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'ownerHandle',
+          'name',
+          'description',
+          'kind',
+          'countsAsOwned',
+          'bucketCount',
+          'totalCards',
+          'uniqueItems',
+          'estimatedUsd',
+          'visibility',
+          'sharedWithUids',
+          'revision',
+          'createdAt',
+          'updatedAt',
+          'deletedAt'
+        ])
+        && data.id is string
+        && data.id == collectionId
+        && data.id.size() >= 1
+        && data.id.size() <= 128
+        && data.ownerUid is string
+        && data.ownerUid == request.auth.uid
+        && data.ownerHandle is string
+        && data.ownerHandle.size() <= 24
+        && data.ownerHandle.toUtf8().size() <= 96
+        && callerOwnsHandle(data.ownerHandle)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 120
+        && data.name.toUtf8().size() <= 480
+        && (
+          !('description' in data)
+          || data.description == null
+          || (
+            data.description is string
+            && data.description.size() <= 2000
+            && data.description.toUtf8().size() <= 8000
+          )
+        )
+        && data.kind in ['collection', 'trade', 'wishlist', 'custom']
+        && data.countsAsOwned is bool
+        && data.bucketCount is int
+        && data.bucketCount in [8, 16, 32]
+        && data.totalCards is int
+        && data.totalCards >= 0
+        && data.uniqueItems is int
+        && data.uniqueItems >= 0
+        && data.estimatedUsd is number
+        && data.estimatedUsd >= 0
+        && isValidVisibility(data.visibility)
+        && data.sharedWithUids is list
+        && data.sharedWithUids.size() <= 50
+        && data.revision is int
+        && data.revision >= 1
+        && isTimestampString(data.createdAt)
+        && isTimestampString(data.updatedAt)
+        && (
+          !('deletedAt' in data)
+          || data.deletedAt == null
+          || isTimestampString(data.deletedAt)
+        );
+    }
+
+    function isValidCollectionChunkDoc(collectionId, bucketId, data) {
+      return data.keys().hasAll([
+          'collectionId',
+          'bucket',
+          'ownerUid',
+          'entries',
+          'revision',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'collectionId',
+          'bucket',
+          'ownerUid',
+          'entries',
+          'revision',
+          'updatedAt'
+        ])
+        && data.collectionId is string
+        && data.collectionId == collectionId
+        && data.bucket is int
+        && data.bucket >= 0
+        && data.bucket < 32
+        && string(data.bucket) == bucketId
+        && data.ownerUid is string
+        && data.ownerUid == request.auth.uid
+        && data.entries is map
+        && data.entries.keys().size() <= 2000
+        && data.revision is int
+        && data.revision >= 1
+        && isTimestampString(data.updatedAt);
+    }
+
+    function canReadCollectionParent(collectionId) {
+      let parent = get(/databases/$(database)/documents/collections/$(collectionId)).data;
+      return parent.visibility in ['public', 'link']
+        || (isVerified() && parent.ownerUid == request.auth.uid)
+        || (
+          isVerified()
+          && 'sharedWithUids' in parent
+          && parent.sharedWithUids is list
+          && request.auth.uid in parent.sharedWithUids
+        )
+        || (
+          isVerified()
+          && parent.visibility == 'friends'
+          && isAcceptedFriend(request.auth.uid, parent.ownerUid)
+        );
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -486,7 +621,7 @@ service cloud.firestore {
       allow delete: if isVerified() && resource != null && request.auth.uid in resource.data.users;
     }
 
-    // Single summary document per user listing only friends/public deck metadata
+    // Single summary document per user listing only friends/public deck & collection metadata
     match /friendCatalogs/{ownerUid} {
       allow get: if isVerified() && (
         request.auth.uid == ownerUid
@@ -497,6 +632,62 @@ service cloud.firestore {
         && request.auth.uid == ownerUid
         && isValidFriendCatalog(ownerUid, request.resource.data);
       allow delete: if isVerified() && request.auth.uid == ownerUid;
+    }
+
+    // Cloud-synced chunked card collections (header + deterministic hash-bucketed chunks)
+    match /collections/{collectionId} {
+      allow get: if resource == null
+        || resource.data.visibility in ['public', 'link']
+        || (isVerified() && resource.data.ownerUid == request.auth.uid)
+        || (
+          isVerified()
+          && 'sharedWithUids' in resource.data
+          && resource.data.sharedWithUids is list
+          && request.auth.uid in resource.data.sharedWithUids
+        )
+        || (
+          isVerified()
+          && resource.data.visibility == 'friends'
+          && isAcceptedFriend(request.auth.uid, resource.data.ownerUid)
+        );
+
+      allow list: if (isVerified() && resource.data.ownerUid == request.auth.uid)
+        || resource.data.visibility == 'public'
+        || (
+          isVerified()
+          && 'sharedWithUids' in resource.data
+          && resource.data.sharedWithUids is list
+          && request.auth.uid in resource.data.sharedWithUids
+        );
+
+      allow create: if isVerified()
+        && request.resource.data.ownerUid == request.auth.uid
+        && isValidCollectionDoc(collectionId, request.resource.data);
+
+      allow update: if isVerified()
+        && resource != null
+        && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerUid == request.auth.uid
+        && isValidCollectionDoc(collectionId, request.resource.data);
+
+      allow delete: if isVerified()
+        && resource != null
+        && resource.data.ownerUid == request.auth.uid;
+
+      match /chunks/{bucketId} {
+        allow get, list: if canReadCollectionParent(collectionId);
+        allow create: if isVerified()
+          && request.resource.data.ownerUid == request.auth.uid
+          && isValidCollectionChunkDoc(collectionId, bucketId, request.resource.data);
+        allow update: if isVerified()
+          && resource != null
+          && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid
+          && isValidCollectionChunkDoc(collectionId, bucketId, request.resource.data);
+        allow delete: if isVerified()
+          && resource != null
+          && resource.data.ownerUid == request.auth.uid;
+      }
     }
 
     // Cloud-synced Commander decks

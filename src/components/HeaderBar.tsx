@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  BookMarked,
   ClipboardCheck,
   Cloud,
   Crown,
@@ -163,6 +164,19 @@ export function HeaderBar({
             >
               <LayoutDashboard className="h-3.5 w-3.5" />
               Studio
+            </button>
+            <button
+              type="button"
+              onClick={() => onTabChange('collections')}
+              data-testid="nav-collections-tab"
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
+                activeTab === 'collections'
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <BookMarked className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Collections</span>
             </button>
           </div>
         </div>

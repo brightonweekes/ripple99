@@ -8,6 +8,11 @@ import type {
   PushResult,
   UserProfile,
 } from '../types/cloud.js';
+import type {
+  CloudCollectionChunkRecord,
+  CloudCollectionRecord,
+  FriendCollectionSummary,
+} from '../types/collection.js';
 import { validateHandle } from './validation.js';
 
 export const PENDING_HANDLE_STORAGE_PREFIX = 'ripple99_pending_handle_';
@@ -245,6 +250,61 @@ export const lazyFirebaseProvider: CloudProvider = {
 
   getFriendDecks(friendUid: string): Promise<FriendDeckSummary[]> {
     return withProvider((p) => p.getFriendDecks(friendUid));
+  },
+
+  getFriendCollections(friendUid: string): Promise<FriendCollectionSummary[]> {
+    return withProvider((p) =>
+      p.getFriendCollections ? p.getFriendCollections(friendUid) : Promise.resolve([]),
+    );
+  },
+
+  pullCollectionsSince(uid: string, sinceIso: string | null): Promise<CloudCollectionRecord[]> {
+    return withProvider((p) =>
+      p.pullCollectionsSince ? p.pullCollectionsSince(uid, sinceIso) : Promise.resolve([]),
+    );
+  },
+
+  pushCollectionHeader(
+    collection: CloudCollectionRecord,
+    expectedRevision: number,
+  ): Promise<PushResult<CloudCollectionRecord>> {
+    return withProvider((p) => {
+      if (!p.pushCollectionHeader) {
+        throw new Error('Cloud provider does not support collection sync.');
+      }
+      return p.pushCollectionHeader(collection, expectedRevision);
+    });
+  },
+
+  pullCollectionChunksSince(
+    collectionId: string,
+    sinceIso: string | null,
+  ): Promise<CloudCollectionChunkRecord[]> {
+    return withProvider((p) =>
+      p.pullCollectionChunksSince
+        ? p.pullCollectionChunksSince(collectionId, sinceIso)
+        : Promise.resolve([]),
+    );
+  },
+
+  pushCollectionChunk(
+    chunk: CloudCollectionChunkRecord,
+    expectedRevision: number,
+  ): Promise<PushResult<CloudCollectionChunkRecord>> {
+    return withProvider((p) => {
+      if (!p.pushCollectionChunk) {
+        throw new Error('Cloud provider does not support collection chunk sync.');
+      }
+      return p.pushCollectionChunk(chunk, expectedRevision);
+    });
+  },
+
+  getSharedCollectionById(
+    collectionId: string,
+  ): Promise<{ collection: CloudCollectionRecord; chunks: CloudCollectionChunkRecord[] } | null> {
+    return withProvider((p) =>
+      p.getSharedCollectionById ? p.getSharedCollectionById(collectionId) : Promise.resolve(null),
+    );
   },
 
   deleteAccountAndData(uid: string, reauthPassword?: string): Promise<void> {

@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  BookMarked,
   Camera,
   Check,
   CheckCircle2,
@@ -57,6 +58,7 @@ import {
 import type { ResolvedCardsMap } from '../hooks/useCardSearch.js';
 import { computeGuideRect } from '../scanner/cardGeometry.js';
 import type { CompactCard } from '../types/card.js';
+import type { CollectionRecord } from '../types/collection.js';
 import type { DeckDraft } from '../types/deck.js';
 import type {
   CardFinish,
@@ -198,6 +200,7 @@ export interface ScannerResultPanelProps {
   allPrintingsError: string | null;
   showAllPrintings: boolean;
   activeDeckName: string;
+  targetCollectionName?: string;
   onSelectFinish: (finish: CardFinish) => void;
   onSelectCandidate: (candidate: ScannedPrintingCandidate) => void;
   onSelectFullPrinting: (printing: ScryfallPrintingInfo) => void;
@@ -220,6 +223,7 @@ export function ScannerResultPanel({
   allPrintingsError,
   showAllPrintings,
   activeDeckName,
+  targetCollectionName,
   onSelectFinish,
   onSelectCandidate,
   onSelectFullPrinting,
@@ -613,7 +617,7 @@ export function ScannerResultPanel({
           className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-emerald-500/50 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-200 transition hover:bg-emerald-500/25"
         >
           <Check className="h-4 w-4" />
-          Save &amp; Scan Next
+          {targetCollectionName ? `Add to ${targetCollectionName} & Next` : 'Save & Scan Next'}
         </button>
 
         {onInspectCard && resolvedCard && (
@@ -924,6 +928,16 @@ function ViewfinderOverlay({
 export interface CardScannerModalProps {
   open: boolean;
   activeDeck: DeckDraft;
+  collections?: readonly CollectionRecord[];
+  targetCollectionId?: string | null;
+  onSelectTargetCollection?: (collectionId: string) => void;
+  onCreateQuickCollection?: (name: string) => Promise<CollectionRecord>;
+  onAddPrintingToCollection?: (
+    collectionId: string,
+    printing: ScryfallPrintingInfo,
+    finish: CardFinish,
+    quantityDelta?: number,
+  ) => Promise<void>;
   getCardQuantity: (cardId: string) => number;
   resolveCards: (req: { ids?: string[]; names?: string[] }) => Promise<ResolvedCardsMap>;
   suppressEscapeClose?: boolean;
@@ -936,6 +950,11 @@ export interface CardScannerModalProps {
 export function CardScannerModal({
   open,
   activeDeck,
+  collections = [],
+  targetCollectionId = null,
+  onSelectTargetCollection,
+  onCreateQuickCollection,
+  onAddPrintingToCollection,
   getCardQuantity,
   resolveCards,
   suppressEscapeClose = false,
@@ -953,6 +972,17 @@ export function CardScannerModal({
   const [copiedText, setCopiedText] = useState(false);
   const [isBulkAdding, setIsBulkAdding] = useState(false);
   const [resolvedCard, setResolvedCard] = useState<CompactCard | null>(null);
+  const [localTargetColId, setLocalTargetColId] = useState<string>('');
+  const [quickColName, setQuickColName] = useState('');
+  const [showQuickNewCol, setShowQuickNewCol] = useState(false);
+
+  const effectiveTargetColId =
+    targetCollectionId ||
+    localTargetColId ||
+    collections.find((c) => c.isDefault)?.id ||
+    collections[0]?.id ||
+    '';
+  const activeTargetCol = collections.find((c) => c.id === effectiveTargetColId) ?? null;
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const scratchCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1142,19 +1172,54 @@ export function CardScannerModal({
     if (!resolvedCard || !compatibility?.canAddToDeck) return;
     onAddCard(resolvedCard);
     void session.saveCurrentToSession({ alsoSaveToCollection: true });
-    onNotify?.(`Added ${resolvedCard.name} to "${activeDeck.name}".`);
-  }, [activeDeck.name, compatibility?.canAddToDeck, onAddCard, onNotify, resolvedCard, session]);
+    if (session.selectedPrinting && onAddPrintingToCollection && effectiveTargetColId) {
+      void onAddPrintingToCollection(
+        effectiveTargetColId,
+        session.selectedPrinting,
+        session.selectedFinish,
+        1,
+      );
+    }
+    onNotify?.(
+      `Added ${resolvedCard.name} to "${activeDeck.name}"${
+        activeTargetCol ? ` & "${activeTargetCol.name}"` : ''
+      }.`,
+    );
+  }, [
+    activeDeck.name,
+    activeTargetCol,
+    compatibility?.canAddToDeck,
+    effectiveTargetColId,
+    onAddCard,
+    onAddPrintingToCollection,
+    onNotify,
+    resolvedCard,
+    session,
+  ]);
 
   const handleSaveAndNext = useCallback(async () => {
+    const printing = session.selectedPrinting;
+    const finish = session.selectedFinish;
     const saved = await session.saveCurrentToSession({ alsoSaveToCollection: true });
+    if (printing && onAddPrintingToCollection && effectiveTargetColId) {
+      await onAddPrintingToCollection(effectiveTargetColId, printing, finish, 1);
+    }
     if (saved) {
       onNotify?.(
-        `Saved ${saved.name} (${saved.setCode.toUpperCase()} #${saved.collectorNumber}) to scan tray.`,
+        activeTargetCol
+          ? `Added ${saved.name} (${saved.setCode.toUpperCase()} #${saved.collectorNumber}) to "${activeTargetCol.name}".`
+          : `Saved ${saved.name} (${saved.setCode.toUpperCase()} #${saved.collectorNumber}) to scan tray.`,
       );
     }
     setShowAllPrintings(false);
     session.resetScan();
-  }, [onNotify, session]);
+  }, [
+    activeTargetCol,
+    effectiveTargetColId,
+    onAddPrintingToCollection,
+    onNotify,
+    session,
+  ]);
 
   const handleToggleAllPrintings = useCallback(() => {
     setShowAllPrintings((prev) => {
@@ -1411,6 +1476,91 @@ export function CardScannerModal({
           </div>
         </header>
 
+        {/* Target Collection Bar */}
+        {collections.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-900/50 px-4 py-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-300">
+                <BookMarked className="h-3.5 w-3.5 text-amber-400" />
+                Save scanned cards to:
+              </span>
+              <select
+                aria-label="Target collection for scanned cards"
+                data-testid="scanner-target-collection-select"
+                value={effectiveTargetColId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setLocalTargetColId(id);
+                  onSelectTargetCollection?.(id);
+                }}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-semibold text-amber-200 outline-none focus:border-amber-400"
+              >
+                {collections.map((col) => (
+                  <option key={col.id} value={col.id}>
+                    {col.name} ({col.totalCards})
+                  </option>
+                ))}
+              </select>
+
+              {onCreateQuickCollection && !showQuickNewCol && (
+                <button
+                  type="button"
+                  onClick={() => setShowQuickNewCol(true)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-semibold text-slate-300 hover:border-amber-400/50 hover:text-amber-200"
+                >
+                  <Plus className="h-3 w-3" />
+                  New Collection
+                </button>
+              )}
+
+              {showQuickNewCol && onCreateQuickCollection && (
+                <div className="flex items-center gap-1">
+                  <input
+                    type="text"
+                    value={quickColName}
+                    onChange={(e) => setQuickColName(e.target.value)}
+                    placeholder="Collection name..."
+                    className="w-36 rounded-lg border border-amber-500/45 bg-slate-950 px-2 py-1 text-xs text-slate-100 outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={!quickColName.trim()}
+                    onClick={() => {
+                      const trimmed = quickColName.trim();
+                      if (!trimmed) return;
+                      void onCreateQuickCollection(trimmed).then((created) => {
+                        setLocalTargetColId(created.id);
+                        onSelectTargetCollection?.(created.id);
+                        setQuickColName('');
+                        setShowQuickNewCol(false);
+                      });
+                    }}
+                    className="rounded-lg bg-amber-500 px-2 py-1 text-[11px] font-bold text-slate-950 disabled:opacity-40"
+                  >
+                    Create
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowQuickNewCol(false);
+                      setQuickColName('');
+                    }}
+                    className="rounded-lg border border-slate-700 px-1.5 py-1 text-[11px] text-slate-400 hover:text-white"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {activeTargetCol && (
+              <span className="font-mono text-[11px] text-emerald-300">
+                ${activeTargetCol.estimatedUsd.toFixed(2)} USD · {activeTargetCol.totalCards} cards
+              </span>
+            )}
+          </div>
+        )}
+
         {/* One-Time Offline Index Sync Progress / Error Banner */}
         {!session.isWorkerReady && (
           <div className="border-b border-slate-800 bg-slate-900/60 px-4 py-2.5">
@@ -1568,6 +1718,7 @@ export function CardScannerModal({
             allPrintingsError={session.allPrintingsError}
             showAllPrintings={showAllPrintings}
             activeDeckName={activeDeck.name}
+            targetCollectionName={activeTargetCol?.name}
             onSelectFinish={session.setSelectedFinish}
             onSelectCandidate={(cand) => {
               setShowAllPrintings(false);

@@ -1,5 +1,12 @@
 import type { SavedDeckRecord } from '../db/cardDb.js';
 import type { ManaColor } from './card.js';
+import type {
+  CloudCollectionChunkRecord,
+  CloudCollectionRecord,
+  CollectionItemRecord,
+  CollectionRecord,
+  FriendCollectionSummary,
+} from './collection.js';
 
 /** Access level controlling who can read a deck or card list in the cloud. */
 export type DeckVisibility = 'private' | 'friends' | 'link' | 'public';
@@ -127,20 +134,22 @@ export interface FriendDeckSummary {
 
 /** Optimistic-concurrency conflict recorded when local and cloud revisions diverge. */
 export interface SyncConflict {
-  kind: 'deck' | 'cardlist';
+  kind: 'deck' | 'cardlist' | 'collection';
   id: string;
-  localRecord: SavedDeckRecord | CardListRecord;
-  cloudRecord: CloudDeckRecord | CloudCardListRecord;
+  localRecord: SavedDeckRecord | CardListRecord | CollectionRecord;
+  cloudRecord: CloudDeckRecord | CloudCardListRecord | CloudCollectionRecord;
   detectedAt: string;
 }
 
-/** Portable JSON backup bundle containing a user's profile, decks, and card lists. */
+/** Portable JSON backup bundle containing a user's profile, decks, card lists, and collections. */
 export interface AccountExportBundle {
   exportedAt: string;
   schemaVersion: 1;
   profile: UserProfile | null;
   decks: SavedDeckRecord[];
   cardlists: CardListRecord[];
+  collections?: CollectionRecord[];
+  collectionItems?: CollectionItemRecord[];
 }
 
 /** Result of a revision-checked cloud write operation. */
@@ -183,5 +192,22 @@ export interface CloudProvider {
   acceptFriendRequest(pairId: string, acceptorUid: string): Promise<void>;
   removeFriendship(pairId: string): Promise<void>;
   getFriendDecks(friendUid: string): Promise<FriendDeckSummary[]>;
+  getFriendCollections?(friendUid: string): Promise<FriendCollectionSummary[]>;
+  pullCollectionsSince?(uid: string, sinceIso: string | null): Promise<CloudCollectionRecord[]>;
+  pushCollectionHeader?(
+    collection: CloudCollectionRecord,
+    expectedRevision: number,
+  ): Promise<PushResult<CloudCollectionRecord>>;
+  pullCollectionChunksSince?(
+    collectionId: string,
+    sinceIso: string | null,
+  ): Promise<CloudCollectionChunkRecord[]>;
+  pushCollectionChunk?(
+    chunk: CloudCollectionChunkRecord,
+    expectedRevision: number,
+  ): Promise<PushResult<CloudCollectionChunkRecord>>;
+  getSharedCollectionById?(
+    collectionId: string,
+  ): Promise<{ collection: CloudCollectionRecord; chunks: CloudCollectionChunkRecord[] } | null>;
   deleteAccountAndData(uid: string, reauthPassword?: string): Promise<void>;
 }

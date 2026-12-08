@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CompactCard } from '../types/card.js';
 import {
   DEFAULT_SEARCH_FILTER,
+  type AnalyzeBuildCommandersRequest,
+  type AnalyzeBuildCommandersResponse,
   type BudgetSwapScanRequest,
   type BudgetSwapScanResponse,
   type SearchFilter,
@@ -28,6 +30,13 @@ export interface UseCardSearchReturn {
   resolveCards: (req: { ids?: string[]; names?: string[] }) => Promise<ResolvedCardsMap>;
   runOneOffSearch: (filter: SearchFilter) => Promise<SearchResponsePayload>;
   findBudgetSwaps: (request: BudgetSwapScanRequest) => Promise<BudgetSwapScanResponse>;
+  setCollectionIndex: (
+    oracleIdsByCollection: Record<string, string[]>,
+    allOwnedOracleIds: string[],
+  ) => void;
+  analyzeBuildCommanders: (
+    request: AnalyzeBuildCommandersRequest,
+  ) => Promise<AnalyzeBuildCommandersResponse>;
 }
 
 /**
@@ -56,6 +65,17 @@ export function buildEmptyBudgetSwapResponse(requestId: number): BudgetSwapScanR
   };
 }
 
+export function buildEmptyBuildCommandersResponse(
+  requestId: number,
+): AnalyzeBuildCommandersResponse {
+  return {
+    requestId,
+    candidates: [],
+    ownedPoolSize: 0,
+    executionTimeMs: 0,
+  };
+}
+
 const INITIAL_SYNC_STATUS: SyncStatusPayload = {
   stage: 'idle',
   progressPercent: 0,
@@ -80,6 +100,11 @@ export function useCardSearch(): UseCardSearchReturn {
   const pendingBudgetSwapResolvesRef = useRef<
     Map<number, (res: BudgetSwapScanResponse) => void>
   >(new Map());
+  const pendingBuildCommandersResolvesRef = useRef<
+    Map<number, (res: AnalyzeBuildCommandersResponse) => void>
+  >(new Map());
+  const filterRef = useRef<SearchFilter>(DEFAULT_SEARCH_FILTER);
+  filterRef.current = filter;
 
   const dispatchSearch = useCallback((nextFilter: SearchFilter) => {
     const worker = workerRef.current;
@@ -116,6 +141,11 @@ export function useCardSearch(): UseCardSearchReturn {
         resolver(buildEmptyBudgetSwapResponse(reqId));
       }
       pendingBudgetSwapResolvesRef.current.clear();
+
+      for (const [reqId, resolver] of pendingBuildCommandersResolvesRef.current.entries()) {
+        resolver(buildEmptyBuildCommandersResponse(reqId));
+      }
+      pendingBuildCommandersResolvesRef.current.clear();
     };
 
     worker.onmessage = (event: MessageEvent<WorkerResponseMessage>) => {
@@ -138,6 +168,12 @@ export function useCardSearch(): UseCardSearchReturn {
         const resolver = pendingBudgetSwapResolvesRef.current.get(msg.payload.requestId);
         if (resolver) {
           pendingBudgetSwapResolvesRef.current.delete(msg.payload.requestId);
+          resolver(msg.payload);
+        }
+      } else if (msg.type === 'BUILD_COMMANDERS_RESULT') {
+        const resolver = pendingBuildCommandersResolvesRef.current.get(msg.payload.requestId);
+        if (resolver) {
+          pendingBuildCommandersResolvesRef.current.delete(msg.payload.requestId);
           resolver(msg.payload);
         }
       } else if (msg.type === 'RESOLVE_CARDS_RESULT') {
@@ -291,6 +327,42 @@ export function useCardSearch(): UseCardSearchReturn {
     [],
   );
 
+  const setCollectionIndex = useCallback(
+    (oracleIdsByCollection: Record<string, string[]>, allOwnedOracleIds: string[]) => {
+      const worker = workerRef.current;
+      if (!worker) return;
+      worker.postMessage({
+        type: 'SET_COLLECTION_INDEX',
+        oracleIdsByCollection,
+        allOwnedOracleIds,
+      } satisfies WorkerRequestMessage);
+      // If a collection filter is currently active, refresh search results immediately
+      if ((filterRef.current.collectionFilterMode ?? 'off') !== 'off') {
+        dispatchSearch(filterRef.current);
+      }
+    },
+    [dispatchSearch],
+  );
+
+  const analyzeBuildCommanders = useCallback(
+    (request: AnalyzeBuildCommandersRequest): Promise<AnalyzeBuildCommandersResponse> => {
+      const worker = workerRef.current;
+      const reqId = ++requestIdRef.current;
+      if (!worker) {
+        return Promise.resolve(buildEmptyBuildCommandersResponse(reqId));
+      }
+      return new Promise<AnalyzeBuildCommandersResponse>((resolve) => {
+        pendingBuildCommandersResolvesRef.current.set(reqId, resolve);
+        worker.postMessage({
+          type: 'ANALYZE_BUILD_COMMANDERS',
+          requestId: reqId,
+          request,
+        } satisfies WorkerRequestMessage);
+      });
+    },
+    [],
+  );
+
   return {
     syncStatus,
     filter,
@@ -303,5 +375,7 @@ export function useCardSearch(): UseCardSearchReturn {
     resolveCards,
     runOneOffSearch,
     findBudgetSwaps,
+    setCollectionIndex,
+    analyzeBuildCommanders,
   };
 }

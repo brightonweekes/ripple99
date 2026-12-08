@@ -8,6 +8,7 @@ import {
 } from '../cloud/syncEngine.js';
 import { humanizeCloudError } from '../cloud/validation.js';
 import { cardDb, type MtgCardDatabase, type SavedDeckRecord } from '../db/cardDb.js';
+import { isUntouchedDefaultCollection } from '../db/collectionDb.js';
 import { generateDeckId } from '../db/deckDb.js';
 import type { CompactCard } from '../types/card.js';
 import type {
@@ -338,9 +339,10 @@ export class CloudSyncController {
 
   async refreshCounts(): Promise<void> {
     try {
-      const [allDecks, allLists] = await Promise.all([
+      const [allDecks, allLists, allCollections] = await Promise.all([
         this.db.decks.toArray(),
         this.db.cardlists.toArray(),
+        this.db.collections.toArray(),
       ]);
 
       const activeUid = this.user?.uid ?? null;
@@ -388,6 +390,25 @@ export class CloudSyncController {
         } else if (status === 'pending' || (this.isCloudReady() && status === 'local')) {
           pendingCount += 1;
         } else if (!list.deletedAt && status === 'synced') {
+          anySyncedList = true;
+        }
+      }
+
+      for (const col of allCollections) {
+        if (!col.deletedAt && (!activeUid || !col.ownerUid || col.ownerUid === activeUid)) {
+          cardListCount += 1;
+        }
+        if (activeUid && col.ownerUid && col.ownerUid !== activeUid) continue;
+        if (!col.ownerUid && isUntouchedDefaultCollection(col)) continue;
+        const status = col.syncStatus ?? 'local';
+        if (status === 'conflict') {
+          hasDbConflict = true;
+        } else if (status === 'error') {
+          hasDbError = true;
+          pendingCount += 1;
+        } else if (status === 'pending' || (this.isCloudReady() && status === 'local')) {
+          pendingCount += 1;
+        } else if (!col.deletedAt && status === 'synced') {
           anySyncedList = true;
         }
       }

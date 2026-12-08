@@ -3,11 +3,13 @@ import { FileText, Grid2X2, LayoutGrid, X } from 'lucide-react';
 import { PARTNER_TYPE_LABELS, ROLE_BY_ID } from '../config/searchConfig.js';
 import { formatRippleThemeLabel, RIPPLE_MODE_META } from '../search/rippleEngine.js';
 import type { ViewMode } from '../types/deck.js';
+import { ALL_OWNED_COLLECTION_ID, type CollectionRecord } from '../types/collection.js';
 import type { SearchFilter, SearchResponsePayload, SortOption } from '../types/search.js';
 import { ColorIdentityBadges, ManaSymbolBadge } from './ManaSymbol.js';
 
 interface ActiveFilterBarProps {
   filter: SearchFilter;
+  collections?: readonly CollectionRecord[];
   searchResult: SearchResponsePayload | null;
   isSearching: boolean;
   viewMode: ViewMode;
@@ -25,6 +27,7 @@ interface FilterChip {
 
 export function ActiveFilterBar({
   filter,
+  collections = [],
   searchResult,
   isSearching,
   viewMode,
@@ -178,6 +181,21 @@ export function ActiveFilterBar({
       key: 'partner',
       label: `Pairing: ${PARTNER_TYPE_LABELS[filter.partnerType]}`,
       onRemove: () => onUpdateFilter({ partnerType: null }),
+    });
+  }
+
+  if ((filter.collectionFilterMode ?? 'off') !== 'off' && (filter.collectionIds?.length ?? 0) > 0) {
+    const colIds = filter.collectionIds ?? [];
+    const labelNames = colIds.map((id) =>
+      id === ALL_OWNED_COLLECTION_ID
+        ? 'All Owned'
+        : (collections.find((c) => c.id === id)?.name ?? 'Collection'),
+    );
+    const prefix = filter.collectionFilterMode === 'not-in' ? 'Missing from' : 'In';
+    chips.push({
+      key: 'collections',
+      label: `${prefix}: ${labelNames.join(', ')}`,
+      onRemove: () => onUpdateFilter({ collectionFilterMode: 'off', collectionIds: [] }),
     });
   }
 

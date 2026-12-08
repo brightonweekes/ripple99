@@ -317,6 +317,7 @@ export interface CompiledSubtypeMatcher {
   isCreatureTribe: boolean;
   stem1: string;
   stem2: string;
+  hasAltStem: boolean;
   wordRe: RegExp;
   tokenMakeRe: RegExp;
   careRe: RegExp;
@@ -344,6 +345,9 @@ export interface RippleMatcher {
   mode: RippleMode;
   hookKey: string | null;
   seedIdSet: Set<string>;
+  seedIdCount: number;
+  seedId0: string | null;
+  seedId1: string | null;
   neededEnablerBits: number;
   neededPayoffBits: number;
   enablerWeights: number[];
@@ -357,6 +361,16 @@ export interface RippleMatcher {
   includeStax: boolean;
   includeTheft: boolean;
   maxGemPriceUsd: number;
+  wantTypesExcludeLower: string[];
+  wantTypesIncludeLower: string[];
+  checkEnablers: boolean;
+  checkPayoffs: boolean;
+  canApplyPureTypePenalty: boolean;
+}
+
+export interface RippleSearchContext {
+  subtypeMasks: Uint8Array[];
+  customTermMasks: Uint8Array[];
 }
 
 export interface DeckChainBalance {
@@ -2323,14 +2337,23 @@ function compileSubtypeMatcher(sub: string): CompiledSubtypeMatcher {
   const override = PLURAL_OVERRIDES[sub];
   const alts = override ?? `${subLower}s?`;
   const forms = override ? override.split('|') : [subLower];
-  const stem1 = forms[0] ?? subLower;
-  const stem2 = forms[1] ?? stem1;
+  let stem1 = forms[0] ?? subLower;
+  let stem2 = forms[1] ?? stem1;
+  // Collapse redundant plural stems (e.g. 'pirates|pirate' -> 'pirate') so substring scans only run once
+  if (stem1 !== stem2) {
+    if (stem1.includes(stem2)) {
+      stem1 = stem2;
+    } else if (stem2.includes(stem1)) {
+      stem2 = stem1;
+    }
+  }
   return {
     sub,
     subLower,
     isCreatureTribe: !NON_CREATURE_SUBTYPES.has(subLower),
     stem1,
     stem2,
+    hasAltStem: stem2 !== stem1,
     wordRe: new RegExp(`\\b(?:${alts})\\b`),
     tokenMakeRe: new RegExp(`create [^.]{0,70}\\b(?:${alts})\\b[^.]{0,30}token`),
     careRe: new RegExp(
@@ -2501,12 +2524,19 @@ export function prepareRippleMatcher(
     maxPriceUsd !== null
       ? Math.min(HIDDEN_GEM_DEFAULT_MAX_USD, maxPriceUsd)
       : HIDDEN_GEM_DEFAULT_MAX_USD;
+  const hookKeyResolved = selectedHook?.key ?? null;
+  const seedIdSet = new Set(profile.seedIds);
+  const wantTypesExcludeLower = profile.wantTypesExclude.map((t) => t.toLowerCase());
+  const wantTypesIncludeLower = profile.wantTypesInclude.map((t) => t.toLowerCase());
 
   return {
     profile,
     mode,
-    hookKey: selectedHook?.key ?? null,
-    seedIdSet: new Set(profile.seedIds),
+    hookKey: hookKeyResolved,
+    seedIdSet,
+    seedIdCount: profile.seedIds.length,
+    seedId0: profile.seedIds[0] ?? null,
+    seedId1: profile.seedIds[1] ?? null,
     neededEnablerBits,
     neededPayoffBits,
     enablerWeights,
@@ -2520,6 +2550,16 @@ export function prepareRippleMatcher(
     includeStax,
     includeTheft,
     maxGemPriceUsd,
+    wantTypesExcludeLower,
+    wantTypesIncludeLower,
+    checkEnablers: mode !== 'payoffs' || hookKeyResolved !== null,
+    checkPayoffs: mode !== 'enablers' || hookKeyResolved !== null,
+    canApplyPureTypePenalty:
+      mode === 'all' &&
+      hookKeyResolved === null &&
+      wantTypesIncludeLower.length === 0 &&
+      compiledSubtypes.length === 0 &&
+      compiledCustomTerms.length === 0,
   };
 }
 
@@ -2529,11 +2569,28 @@ const PURE_TYPE_ENABLER_BITS =
   (1 << MECHANIC_BITS.ARTIFACTS_MATTER) |
   (1 << MECHANIC_BITS.ENCHANTMENTS_MATTER);
 
-function ensureCardParsedStrings(index: RippleIndex, idx: number): void {
-  if (index.cleanLowers[idx] !== undefined) return;
+function ensureCardCleanLower(index: RippleIndex, idx: number): string {
+  const existing = index.cleanLowers[idx];
+  if (existing !== undefined) return existing;
   const card = index.cards?.[idx];
   if (!card) {
     index.cleanLowers[idx] = '';
+    return '';
+  }
+  const { cleanLower } = normalizePreservingNewlines(
+    card,
+    index.rawLowers?.[idx],
+    index.typeLowers[idx],
+  );
+  index.cleanLowers[idx] = cleanLower;
+  return cleanLower;
+}
+
+function ensureCardParsedStrings(index: RippleIndex, idx: number): void {
+  if (index.condLowers[idx] !== undefined) return;
+  const card = index.cards?.[idx];
+  if (!card) {
+    if (index.cleanLowers[idx] === undefined) index.cleanLowers[idx] = '';
     index.condLowers[idx] = '';
     index.multLowers[idx] = '';
     index.keywordLowers[idx] = '';
@@ -2551,31 +2608,6 @@ function ensureCardParsedStrings(index: RippleIndex, idx: number): void {
   index.multLowers[idx] = multCorpus ? multCorpus.trim() : '';
   index.keywordLowers[idx] =
     card.keywords.length > 0 ? card.keywords.join(' ').toLowerCase() : '';
-}
-
-function getRawOracleLower(index: RippleIndex, idx: number): string {
-  const pre = index.rawLowers?.[idx];
-  if (pre !== undefined) return pre;
-  const clean = index.cleanLowers[idx];
-  if (clean !== undefined) return clean;
-  const card = index.cards?.[idx];
-  if (!card) return '';
-  const lower = card.oracleText.length === 0 ? '' : card.oracleText.toLowerCase();
-  if (index.rawLowers) {
-    (index.rawLowers as string[])[idx] = lower;
-  }
-  return lower;
-}
-
-function cardKeywordsHaveStem(index: RippleIndex, idx: number, stem: string): boolean {
-  const kwLow = index.keywordLowers[idx];
-  if (kwLow !== undefined) return kwLow.includes(stem);
-  const kws = index.cards?.[idx]?.keywords;
-  if (!kws || kws.length === 0) return false;
-  for (let k = 0; k < kws.length; k++) {
-    if (kws[k]!.toLowerCase().includes(stem)) return true;
-  }
-  return false;
 }
 
 function matchesSubtypeEnabler(
@@ -2629,69 +2661,84 @@ function matchesSubtypePayoff(
   return false;
 }
 
+const MASK_COMPUTED_FLAG = 4;
+
 function getSubtypeMaskArray(index: RippleIndex, comp: CompiledSubtypeMatcher): Uint8Array {
   const cacheKey = `${comp.subLower}:${comp.isCreatureTribe ? 1 : 0}`;
   const cached = index.subtypeMaskCache?.get(cacheKey);
   if (cached) return cached;
 
-  const len = index.enablerMasks.length;
-  const arr = new Uint8Array(len);
-  const stem1 = comp.stem1;
-  const stem2 = comp.stem2;
-  const hasAltStem = stem2 !== stem1;
-  const isTribe = comp.isCreatureTribe;
-  const hasChangelingFlags = index.changelingFlags !== undefined;
-
-  for (let i = 0; i < len; i++) {
-    let m = 0;
-    const subLow = index.subtypesLowers[i]!;
-    const kindredFlag = index.kindredGenericFlags[i]!;
-    const chFlag = hasChangelingFlags ? index.changelingFlags![i]! : undefined;
-
-    if (
-      subLow &&
-      (subLow.includes(stem1) || (hasAltStem && subLow.includes(stem2))) &&
-      comp.wordRe.test(subLow)
-    ) {
-      m |= 1;
-    } else if (isTribe && chFlag === 1) {
-      m |= 1;
-    }
-
-    if (isTribe && kindredFlag === 1) {
-      m |= 2;
-    }
-
-    if (m !== 3) {
-      const rawLow = getRawOracleLower(index, i);
-      if (
-        rawLow.length > 0 &&
-        (rawLow.includes(stem1) || (hasAltStem && rawLow.includes(stem2)))
-      ) {
-        ensureCardParsedStrings(index, i);
-        const oLow = index.cleanLowers[i]!;
-        if ((m & 1) === 0 && matchesSubtypeEnabler('', oLow, comp, chFlag)) {
-          m |= 1;
-        }
-        if (
-          (m & 2) === 0 &&
-          matchesSubtypePayoff(index.typeLowers[i]!, oLow, kindredFlag, comp)
-        ) {
-          m |= 2;
-        }
-      } else if ((m & 1) === 0 && isTribe && chFlag === undefined) {
-        const oLow = index.cleanLowers[i];
-        if (oLow && oLow.includes('changeling')) {
-          m |= 1;
-        }
-      }
-    }
-
-    arr[i] = m;
-  }
-
+  const arr = new Uint8Array(index.enablerMasks.length);
   index.subtypeMaskCache?.set(cacheKey, arr);
   return arr;
+}
+
+function computeSubtypeMaskForCard(
+  index: RippleIndex,
+  comp: CompiledSubtypeMatcher,
+  arr: Uint8Array,
+  i: number,
+): number {
+  let m = 0;
+  const subLow = index.subtypesLowers[i]!;
+  const kindredFlag = index.kindredGenericFlags[i]!;
+  const changelingFlags = index.changelingFlags;
+  const chFlag = changelingFlags !== undefined ? changelingFlags[i]! : undefined;
+  const stem1 = comp.stem1;
+  const stem2 = comp.stem2;
+  const hasAltStem = comp.hasAltStem;
+  const isTribe = comp.isCreatureTribe;
+
+  if (
+    subLow.length > 0 &&
+    (subLow.includes(stem1) || (hasAltStem && subLow.includes(stem2))) &&
+    comp.wordRe.test(subLow)
+  ) {
+    m |= 1;
+  } else if (isTribe && chFlag === 1) {
+    m |= 1;
+  }
+
+  if (isTribe && kindredFlag === 1) {
+    m |= 2;
+  }
+
+  if (m !== 3) {
+    const rawLowers = index.rawLowers as string[] | undefined;
+    let rawLow = rawLowers !== undefined ? rawLowers[i] : undefined;
+    if (rawLow === undefined) {
+      rawLow = index.cleanLowers[i];
+      if (rawLow === undefined) {
+        const card = index.cards?.[i];
+        rawLow = card && card.oracleText.length > 0 ? card.oracleText.toLowerCase() : '';
+        if (rawLowers !== undefined) rawLowers[i] = rawLow;
+      }
+    }
+    if (
+      rawLow.length > 0 &&
+      (rawLow.includes(stem1) || (hasAltStem && rawLow.includes(stem2)))
+    ) {
+      const oLow = ensureCardCleanLower(index, i);
+      if ((m & 1) === 0 && matchesSubtypeEnabler('', oLow, comp, chFlag)) {
+        m |= 1;
+      }
+      if (
+        (m & 2) === 0 &&
+        matchesSubtypePayoff(index.typeLowers[i]!, oLow, kindredFlag, comp)
+      ) {
+        m |= 2;
+      }
+    } else if ((m & 1) === 0 && isTribe && chFlag === undefined) {
+      const oLow = index.cleanLowers[i];
+      if (oLow && oLow.includes('changeling')) {
+        m |= 1;
+      }
+    }
+  }
+
+  const stored = m | MASK_COMPUTED_FLAG;
+  arr[i] = stored;
+  return stored;
 }
 
 function getCustomTermMaskArray(
@@ -2701,44 +2748,339 @@ function getCustomTermMaskArray(
   const cached = index.customTermMaskCache?.get(term.raw);
   if (cached) return cached;
 
-  const len = index.enablerMasks.length;
-  const arr = new Uint8Array(len);
-  const stem = term.stem;
-
-  for (let i = 0; i < len; i++) {
-    const tLow = index.typeLowers[i]!;
-    const rawLow = getRawOracleLower(index, i);
-    const maybeMatches =
-      rawLow.includes(stem) || tLow.includes(stem) || cardKeywordsHaveStem(index, i, stem);
-    if (!maybeMatches) continue;
-
-    ensureCardParsedStrings(index, i);
-    const oLow = index.cleanLowers[i]!;
-    const kwLow = index.keywordLowers[i]!;
-    const hasStem = oLow.includes(stem) || kwLow.includes(stem) || tLow.includes(stem);
-    if (!hasStem) continue;
-
-    const inKeywords = kwLow.length > 0 && term.wordRe.test(kwLow);
-    const inType = term.wordRe.test(tLow);
-    const inOracle = oLow.length > 0 && term.wordRe.test(oLow);
-    if (!inKeywords && !inType && !inOracle) continue;
-
-    const condLow = index.condLowers[i]!;
-    const multLow = index.multLowers[i]!;
-    const isPayoff =
-      (condLow.length > 0 && term.wordRe.test(condLow)) ||
-      (multLow.length > 0 && term.wordRe.test(multLow)) ||
-      (inOracle && term.careRe.test(oLow));
-    const isEnabler = inKeywords || inType || inOracle;
-
-    let m = 0;
-    if (isEnabler) m |= 1;
-    if (isPayoff) m |= 2;
-    arr[i] = m;
-  }
-
+  const arr = new Uint8Array(index.enablerMasks.length);
   index.customTermMaskCache?.set(term.raw, arr);
   return arr;
+}
+
+function computeCustomTermMaskForCard(
+  index: RippleIndex,
+  term: CompiledCustomTermMatcher,
+  arr: Uint8Array,
+  i: number,
+): number {
+  const stem = term.stem;
+  const tLow = index.typeLowers[i]!;
+  const rawLowers = index.rawLowers as string[] | undefined;
+  let rawLow = rawLowers !== undefined ? rawLowers[i] : undefined;
+  if (rawLow === undefined) {
+    rawLow = index.cleanLowers[i];
+    if (rawLow === undefined) {
+      const card = index.cards?.[i];
+      rawLow = card && card.oracleText.length > 0 ? card.oracleText.toLowerCase() : '';
+      if (rawLowers !== undefined) rawLowers[i] = rawLow;
+    }
+  }
+
+  let maybeMatches = rawLow.includes(stem) || tLow.includes(stem);
+  if (!maybeMatches) {
+    let kwLow = index.keywordLowers[i];
+    if (kwLow === undefined) {
+      const kws = index.cards?.[i]?.keywords;
+      kwLow = kws && kws.length > 0 ? kws.join(' ').toLowerCase() : '';
+      index.keywordLowers[i] = kwLow;
+    }
+    if (kwLow.length > 0 && kwLow.includes(stem)) {
+      maybeMatches = true;
+    }
+  }
+  if (!maybeMatches) {
+    arr[i] = MASK_COMPUTED_FLAG;
+    return MASK_COMPUTED_FLAG;
+  }
+
+  ensureCardParsedStrings(index, i);
+  const oLow = index.cleanLowers[i]!;
+  const kwLow = index.keywordLowers[i]!;
+  const hasStem = oLow.includes(stem) || kwLow.includes(stem) || tLow.includes(stem);
+  if (!hasStem) {
+    arr[i] = MASK_COMPUTED_FLAG;
+    return MASK_COMPUTED_FLAG;
+  }
+
+  const inKeywords = kwLow.length > 0 && term.wordRe.test(kwLow);
+  const inType = term.wordRe.test(tLow);
+  const inOracle = oLow.length > 0 && term.wordRe.test(oLow);
+  if (!inKeywords && !inType && !inOracle) {
+    arr[i] = MASK_COMPUTED_FLAG;
+    return MASK_COMPUTED_FLAG;
+  }
+
+  const condLow = index.condLowers[i]!;
+  const multLow = index.multLowers[i]!;
+  const isPayoff =
+    (condLow.length > 0 && term.wordRe.test(condLow)) ||
+    (multLow.length > 0 && term.wordRe.test(multLow)) ||
+    (inOracle && term.careRe.test(oLow));
+  const isEnabler = inKeywords || inType || inOracle;
+
+  let m = MASK_COMPUTED_FLAG;
+  if (isEnabler) m |= 1;
+  if (isPayoff) m |= 2;
+  arr[i] = m;
+  return m;
+}
+
+/**
+ * Resolves subtype and custom-term mask arrays once before scanning the catalog,
+ * eliminating per-card cache key allocations and Map lookups inside the hot loop.
+ */
+export function resolveRippleSearchContext(
+  index: RippleIndex,
+  matcher: RippleMatcher,
+): RippleSearchContext {
+  const subLen = matcher.compiledSubtypes.length;
+  const subtypeMasks = subLen > 0 ? new Array<Uint8Array>(subLen) : [];
+  for (let s = 0; s < subLen; s++) {
+    subtypeMasks[s] = getSubtypeMaskArray(index, matcher.compiledSubtypes[s]!);
+  }
+  const custLen = matcher.compiledCustomTerms.length;
+  const customTermMasks = custLen > 0 ? new Array<Uint8Array>(custLen) : [];
+  for (let c = 0; c < custLen; c++) {
+    customTermMasks[c] = getCustomTermMaskArray(index, matcher.compiledCustomTerms[c]!);
+  }
+  return { subtypeMasks, customTermMasks };
+}
+
+/**
+ * Zero-allocation numeric hot-path equivalent of `scoreRippleCard(..., false)`.
+ * Returns `0` when the card does not satisfy the active Ripple filter/mode.
+ */
+export function scoreRippleCardScore(
+  idx: number,
+  card: CompactCard,
+  typeLineLower: string,
+  index: RippleIndex,
+  matcher: RippleMatcher,
+  ctx: RippleSearchContext,
+): number {
+  const mode = matcher.mode;
+  let enScore = 0;
+  let payScore = 0;
+  let matchedEnablerMask = 0;
+  let matchedPayoffMask = 0;
+
+  if (matcher.checkEnablers) {
+    const neededEn = matcher.neededEnablerBits;
+    let m = index.enablerMasks[idx]! & neededEn;
+    matchedEnablerMask = m;
+    if (m !== 0) {
+      const enWeights = matcher.enablerWeights;
+      while (m !== 0) {
+        const bit = Math.clz32(m & -m) ^ 31;
+        enScore += (enWeights[bit] || 1) * 22;
+        m &= m - 1;
+      }
+    }
+    if (
+      (neededEn & (1 << MECHANIC_BITS.SAC_OUTLET)) !== 0 &&
+      index.freeSacFlags[idx] === 1 &&
+      card.cmc <= 3
+    ) {
+      enScore += 28;
+    }
+  }
+
+  if (matcher.checkPayoffs) {
+    const neededPay = matcher.neededPayoffBits;
+    let m = index.payoffMasks[idx]! & neededPay;
+    matchedPayoffMask = m;
+    if (m !== 0) {
+      const payWeights = matcher.payoffWeights;
+      while (m !== 0) {
+        const bit = Math.clz32(m & -m) ^ 31;
+        payScore += (payWeights[bit] || 1) * 24;
+        m &= m - 1;
+      }
+    }
+    if (
+      (neededPay & (1 << MECHANIC_BITS.INSTANT_SORCERY)) !== 0 &&
+      index.ownCastSpellPayoffFlags[idx] === 1
+    ) {
+      payScore += 16;
+    }
+    if (
+      (neededPay & (1 << MECHANIC_BITS.LANDFALL_LANDS)) !== 0 &&
+      index.landfallTriggerFlags[idx] === 1
+    ) {
+      payScore += 18;
+    }
+  }
+
+  let matchedSubtypeEnablerIdx = -1;
+  let matchedSubtypePayoffIdx = -1;
+  const subtypeMasks = ctx.subtypeMasks;
+  if (subtypeMasks.length > 0) {
+    const incEn = matcher.includeTribeEnablers;
+    const incPay = matcher.includeTribePayoffs;
+    for (let s = 0; s < subtypeMasks.length; s++) {
+      const arr = subtypeMasks[s]!;
+      let subMask = arr[idx]!;
+      if ((subMask & MASK_COMPUTED_FLAG) === 0) {
+        subMask = computeSubtypeMaskForCard(index, matcher.compiledSubtypes[s]!, arr, idx);
+      }
+      if ((subMask & 3) === 0) continue;
+      if (incEn && (subMask & 1) !== 0 && matchedSubtypeEnablerIdx === -1) {
+        matchedSubtypeEnablerIdx = s;
+        enScore += 50;
+      }
+      if (incPay && (subMask & 2) !== 0 && matchedSubtypePayoffIdx === -1) {
+        matchedSubtypePayoffIdx = s;
+        payScore += index.kindredGenericFlags[idx] === 1 ? 58 : 66;
+      }
+    }
+  }
+
+  let matchedCustomIdx = -1;
+  const customTermMasks = ctx.customTermMasks;
+  if (customTermMasks.length > 0) {
+    const checkPay = matcher.checkPayoffs;
+    const checkEn = matcher.checkEnablers;
+    for (let c = 0; c < customTermMasks.length; c++) {
+      const arr = customTermMasks[c]!;
+      let customMask = arr[idx]!;
+      if ((customMask & MASK_COMPUTED_FLAG) === 0) {
+        customMask = computeCustomTermMaskForCard(index, matcher.compiledCustomTerms[c]!, arr, idx);
+      }
+      if ((customMask & 3) === 0) continue;
+      const isEnabler = (customMask & 1) !== 0;
+      const isPayoff = (customMask & 2) !== 0;
+      if (isPayoff && checkPay) {
+        payScore += 52;
+        if (matchedCustomIdx === -1) matchedCustomIdx = c;
+      }
+      if (isEnabler && checkEn) {
+        enScore += isPayoff ? 36 : 46;
+        if (matchedCustomIdx === -1) matchedCustomIdx = c;
+      }
+    }
+  }
+
+  if (matcher.includeStax && index.staxFlags[idx] === 1) {
+    if (matcher.checkPayoffs) {
+      payScore += 54;
+    } else {
+      enScore += 46;
+    }
+  }
+
+  if (matcher.includeTheft && index.theftFlags[idx] === 1) {
+    if (matcher.checkPayoffs) {
+      payScore += 54;
+    } else {
+      enScore += 46;
+    }
+  }
+
+  // Fast exit for ~85-95% of cards before dereferencing CompactCard fields or string checks
+  if (mode === 'enablers') {
+    if (enScore < 20) return 0;
+  } else if (mode === 'payoffs') {
+    if (payScore < 20) return 0;
+  } else if (enScore + payScore < 20) {
+    return 0;
+  }
+
+  const seedCount = matcher.seedIdCount;
+  if (seedCount > 0) {
+    if (seedCount <= 2) {
+      if (card.id === matcher.seedId0 || card.id === matcher.seedId1) return 0;
+    } else if (matcher.seedIdSet.has(card.id)) {
+      return 0;
+    }
+  }
+
+  const excludeTypes = matcher.wantTypesExcludeLower;
+  if (excludeTypes.length > 0) {
+    for (let ex = 0; ex < excludeTypes.length; ex++) {
+      if (typeLineLower.includes(excludeTypes[ex]!)) return 0;
+    }
+  }
+
+  const minCmc = matcher.profile.minCmcForEnablerTypes;
+  const includeTypes = matcher.wantTypesIncludeLower;
+  if (minCmc && card.cmc < minCmc) {
+    if (includeTypes.length > 0) {
+      for (let inc = 0; inc < includeTypes.length; inc++) {
+        if (typeLineLower.includes(includeTypes[inc]!)) return 0;
+      }
+    } else if (enScore > 0 && typeLineLower.includes('creature')) {
+      enScore = Math.floor(enScore * 0.25);
+    }
+  }
+
+  if (
+    matcher.canApplyPureTypePenalty &&
+    matchedPayoffMask === 0 &&
+    matchedEnablerMask !== 0 &&
+    (matchedEnablerMask & ~PURE_TYPE_ENABLER_BITS) === 0 &&
+    card.cmc > 2 &&
+    card.roles.length === 0
+  ) {
+    enScore = 0;
+  }
+
+  if (mode === 'enablers') {
+    if (enScore < 20) return 0;
+  } else if (mode === 'payoffs') {
+    if (payScore < 20) return 0;
+  } else if (enScore + payScore < 20) {
+    return 0;
+  }
+
+  let rawChainScore =
+    mode === 'enablers' ? enScore : mode === 'payoffs' ? payScore : enScore + payScore;
+
+  const themeGroups = matcher.themeGroups;
+  if (themeGroups.length > 1) {
+    let groupsMatched = 0;
+    for (let g = 0; g < themeGroups.length; g++) {
+      const grp = themeGroups[g]!;
+      const bitHit =
+        (mode !== 'payoffs' && (matchedEnablerMask & grp.enablerBits) !== 0) ||
+        (mode !== 'enablers' && (matchedPayoffMask & grp.payoffBits) !== 0);
+      const subHit =
+        grp.subtypeIdx >= 0 &&
+        (matchedSubtypeEnablerIdx === grp.subtypeIdx || matchedSubtypePayoffIdx === grp.subtypeIdx);
+      const customHit = grp.customTermIdx >= 0 && matchedCustomIdx === grp.customTermIdx;
+      const specialHit =
+        (grp.isStax && index.staxFlags[idx] === 1) ||
+        (grp.isTheft && index.theftFlags[idx] === 1);
+      if (bitHit || subHit || customHit || specialHit) {
+        groupsMatched++;
+      }
+    }
+    if (groupsMatched > 1) {
+      rawChainScore += (groupsMatched - 1) * 26;
+    }
+  }
+
+  if (mode === 'hidden-gems') {
+    const rank = card.edhrecRank;
+    if (
+      rank === null ||
+      rank < HIDDEN_GEM_MIN_EDHREC_RANK ||
+      rank > HIDDEN_GEM_MAX_EDHREC_RANK
+    ) {
+      return 0;
+    }
+    if (card.priceUsd === null || card.priceUsd > matcher.maxGemPriceUsd) {
+      return 0;
+    }
+    if (rawChainScore < 44) return 0;
+
+    const rankLog = Math.log10(rank);
+    const obscuritySweetSpot = Math.max(0, 12 - Math.abs(rankLog - 3.7) * 14);
+    const bridgeBonus = enScore > 0 && payScore > 0 ? 18 : 0;
+    return Math.round((rawChainScore * 1.1 + obscuritySweetSpot + bridgeBonus) * 10) / 10;
+  }
+
+  const edhBonus =
+    card.edhrecRank !== null
+      ? Math.max(-14, 22 - Math.log10(card.edhrecRank + 1) * 7.5)
+      : -12;
+  const bridgeBonus = mode === 'all' && enScore > 0 && payScore > 0 ? 18 : 0;
+  return Math.round((rawChainScore + bridgeBonus + edhBonus) * 10) / 10;
 }
 
 /**
@@ -2844,7 +3186,11 @@ export function scoreRippleCard(
     const kindredFlag = index.kindredGenericFlags[idx]!;
     for (let s = 0; s < matcher.compiledSubtypes.length; s++) {
       const comp = matcher.compiledSubtypes[s]!;
-      const subMask = getSubtypeMaskArray(index, comp)[idx]!;
+      const arr = getSubtypeMaskArray(index, comp);
+      let subMask = arr[idx]!;
+      if ((subMask & MASK_COMPUTED_FLAG) === 0) {
+        subMask = computeSubtypeMaskForCard(index, comp, arr, idx);
+      }
       if (matcher.includeTribeEnablers && (subMask & 1) !== 0) {
         if (matchedSubtypeEnablerIdx === -1) {
           matchedSubtypeEnablerIdx = s;
@@ -2872,8 +3218,12 @@ export function scoreRippleCard(
   if (matcher.compiledCustomTerms.length > 0) {
     for (let c = 0; c < matcher.compiledCustomTerms.length; c++) {
       const term = matcher.compiledCustomTerms[c]!;
-      const customMask = getCustomTermMaskArray(index, term)[idx]!;
-      if (customMask === 0) continue;
+      const arr = getCustomTermMaskArray(index, term);
+      let customMask = arr[idx]!;
+      if ((customMask & MASK_COMPUTED_FLAG) === 0) {
+        customMask = computeCustomTermMaskForCard(index, term, arr, idx);
+      }
+      if ((customMask & 3) === 0) continue;
       const isEnabler = (customMask & 1) !== 0;
       const isPayoff = (customMask & 2) !== 0;
 
@@ -3031,7 +3381,11 @@ export function computeDeckChainBalance(
     let hasTribeStarter = false;
     let hasTribePayoff = false;
     for (const comp of compiledSubtypes) {
-      const subMask = getSubtypeMaskArray(deckIndex, comp)[i]!;
+      const arr = getSubtypeMaskArray(deckIndex, comp);
+      let subMask = arr[i]!;
+      if ((subMask & MASK_COMPUTED_FLAG) === 0) {
+        subMask = computeSubtypeMaskForCard(deckIndex, comp, arr, i);
+      }
       if ((subMask & 1) !== 0) hasTribeStarter = true;
       if ((subMask & 2) !== 0) hasTribePayoff = true;
     }

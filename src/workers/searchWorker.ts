@@ -2,6 +2,8 @@ import { clearCardCatalogCache, syncCardCatalog } from '../db/cardDb.js';
 import { CardSearchEngine } from '../search/searchEngine.js';
 import {
   DEFAULT_SEARCH_FILTER,
+  type AnalyzeBuildCommandersRequest,
+  type AnalyzeBuildCommandersResponse,
   type BudgetSwapScanRequest,
   type BudgetSwapScanResponse,
   type SearchFilter,
@@ -40,6 +42,15 @@ function createEmptyBudgetSwapsResult(requestId: number): BudgetSwapScanResponse
   };
 }
 
+function createEmptyBuildCommandersResult(requestId: number): AnalyzeBuildCommandersResponse {
+  return {
+    requestId,
+    candidates: [],
+    ownedPoolSize: 0,
+    executionTimeMs: 0,
+  };
+}
+
 /**
  * Stateful request router for the catalog Web Worker.
  * Queues searches and one-off synergy queries independently until indexing completes.
@@ -51,6 +62,14 @@ export class SearchWorkerController {
   private pendingSearch: { requestId: number; filter: SearchFilter } | null = null;
   private pendingOneOffSearches: Array<{ requestId: number; filter: SearchFilter }> = [];
   private pendingBudgetSwaps: Array<{ requestId: number; request: BudgetSwapScanRequest }> = [];
+  private pendingBuildCommanders: Array<{
+    requestId: number;
+    request: AnalyzeBuildCommandersRequest;
+  }> = [];
+  private pendingCollectionIndex: {
+    oracleIdsByCollection: Record<string, string[]>;
+    allOwnedOracleIds: string[];
+  } | null = null;
   private pendingResolves: Array<{ requestId: number; ids?: string[]; names?: string[] }> = [];
 
   constructor(
@@ -105,6 +124,12 @@ export class SearchWorkerController {
       });
 
       const nextEngine = new CardSearchEngine(syncResult.cards);
+      if (this.pendingCollectionIndex) {
+        nextEngine.setCollectionIndex(
+          this.pendingCollectionIndex.oracleIdsByCollection,
+          this.pendingCollectionIndex.allOwnedOracleIds,
+        );
+      }
       this.engine = nextEngine;
       this.hasInitError = false;
       this.isInitializing = false;
@@ -162,6 +187,15 @@ export class SearchWorkerController {
         });
       }
 
+      const buildCommandersToRun = this.pendingBuildCommanders;
+      this.pendingBuildCommanders = [];
+      for (const req of buildCommandersToRun) {
+        this.post({
+          type: 'BUILD_COMMANDERS_RESULT',
+          payload: nextEngine.analyzeBuildCommanders(req.request, req.requestId),
+        });
+      }
+
       if (this.onReadyWarmup) {
         this.onReadyWarmup(nextEngine);
       }
@@ -185,6 +219,14 @@ export class SearchWorkerController {
         this.post({
           type: 'BUDGET_SWAPS_RESULT',
           payload: createEmptyBudgetSwapsResult(req.requestId),
+        });
+      }
+      const failedBuildCommanders = this.pendingBuildCommanders;
+      this.pendingBuildCommanders = [];
+      for (const req of failedBuildCommanders) {
+        this.post({
+          type: 'BUILD_COMMANDERS_RESULT',
+          payload: createEmptyBuildCommandersResult(req.requestId),
         });
       }
       this.post({
@@ -261,6 +303,32 @@ export class SearchWorkerController {
         this.post({
           type: 'BUDGET_SWAPS_RESULT',
           payload: this.engine.findBudgetSwaps(msg.request, msg.requestId),
+        });
+        break;
+      case 'SET_COLLECTION_INDEX':
+        this.pendingCollectionIndex = {
+          oracleIdsByCollection: msg.oracleIdsByCollection,
+          allOwnedOracleIds: msg.allOwnedOracleIds,
+        };
+        if (this.engine) {
+          this.engine.setCollectionIndex(msg.oracleIdsByCollection, msg.allOwnedOracleIds);
+        }
+        break;
+      case 'ANALYZE_BUILD_COMMANDERS':
+        if (!this.engine) {
+          if (!this.isInitializing && this.hasInitError) {
+            this.post({
+              type: 'BUILD_COMMANDERS_RESULT',
+              payload: createEmptyBuildCommandersResult(msg.requestId),
+            });
+            return;
+          }
+          this.pendingBuildCommanders.push({ requestId: msg.requestId, request: msg.request });
+          return;
+        }
+        this.post({
+          type: 'BUILD_COMMANDERS_RESULT',
+          payload: this.engine.analyzeBuildCommanders(msg.request, msg.requestId),
         });
         break;
       case 'GET_BY_IDS':

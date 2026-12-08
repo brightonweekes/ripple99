@@ -7,6 +7,17 @@ import {
   type SerializedCompactCard,
 } from '../types/card.js';
 import type { CardListRecord, DeckVisibility, SyncStatus } from '../types/cloud.js';
+import {
+  buildCollectionChunkStateId,
+  buildCollectionItemKey,
+  buildCollectionItemRecordId,
+  computeCollectionBucket,
+  DEFAULT_COLLECTION_BUCKET_COUNT,
+  DEFAULT_COLLECTION_NAME,
+  type CollectionChunkStateRecord,
+  type CollectionItemRecord,
+  type CollectionRecord,
+} from '../types/collection.js';
 import type {
   CardFinish,
   PrintingsCacheRecord,
@@ -82,6 +93,9 @@ export class MtgCardDatabase extends Dexie {
   scannerBlobs!: Table<ScannerBlobRecord, string>;
   printingsCache!: Table<PrintingsCacheRecord, string>;
   scanHistory!: Table<ScanHistoryRecord, string>;
+  collections!: Table<CollectionRecord, string>;
+  collectionItems!: Table<CollectionItemRecord, string>;
+  collectionChunkState!: Table<CollectionChunkStateRecord, string>;
 
   constructor(name = DEFAULT_CARD_DB_NAME) {
     super(name);
@@ -125,6 +139,116 @@ export class MtgCardDatabase extends Dexie {
       printingsCache: 'oracleId, fetchedAt',
       scanHistory: 'id, oracleId, scryfallId, scannedAt',
     });
+
+    this.version(4)
+      .stores({
+        catalogSnapshots: 'id',
+        meta: 'key',
+        decks: 'id, name, updatedAt, ownerUid, syncStatus, deletedAt',
+        collection: 'cardId, oracleId, scryfallId',
+        cardlists: 'id, name, listType, updatedAt, ownerUid, syncStatus, deletedAt',
+        syncMeta: 'key',
+        scannerBlobs: 'id',
+        printingsCache: 'oracleId, fetchedAt',
+        scanHistory: 'id, oracleId, scryfallId, scannedAt',
+        collections: 'id, name, kind, countsAsOwned, updatedAt, ownerUid, syncStatus, deletedAt',
+        collectionItems:
+          'id, [collectionId+itemKey], collectionId, oracleId, scryfallId, [collectionId+bucket], updatedAt',
+        collectionChunkState: 'id, collectionId, dirty',
+      })
+      .upgrade(async (tx) => {
+        const legacyRows = await tx.table<CollectionEntryRecord, string>('collection').toArray();
+        if (legacyRows.length === 0) return;
+
+        const existingCollections = await tx
+          .table<CollectionRecord, string>('collections')
+          .toArray();
+        if (existingCollections.length > 0) return;
+
+        const now = new Date().toISOString();
+        const defaultId = 'col-default-migrated';
+        const items: CollectionItemRecord[] = [];
+        const dirtyBuckets = new Set<number>();
+        let totalCards = 0;
+        let estimatedUsd = 0;
+        let unpricedCount = 0;
+
+        for (const row of legacyRows) {
+          const qty = Math.max(0, Math.floor(row.quantity ?? 0));
+          if (qty <= 0) continue;
+          const finish = row.finish ?? 'nonfoil';
+          const oracleId = (row.oracleId ?? row.cardId).trim();
+          const scryfallId = row.scryfallId?.trim() || undefined;
+          const itemKey = buildCollectionItemKey({ oracleId, scryfallId, finish });
+          const bucket = computeCollectionBucket(itemKey, DEFAULT_COLLECTION_BUCKET_COUNT);
+          dirtyBuckets.add(bucket);
+          const price =
+            typeof row.lastPriceUsd === 'number' && Number.isFinite(row.lastPriceUsd)
+              ? row.lastPriceUsd
+              : null;
+          totalCards += qty;
+          if (price !== null) {
+            estimatedUsd += price * qty;
+          } else {
+            unpricedCount += qty;
+          }
+
+          items.push({
+            id: buildCollectionItemRecordId(defaultId, itemKey),
+            collectionId: defaultId,
+            itemKey,
+            bucket,
+            oracleId,
+            ...(scryfallId ? { scryfallId: scryfallId.toLowerCase() } : {}),
+            finish,
+            quantity: qty,
+            ...(row.setCode ? { setCode: row.setCode.toLowerCase() } : {}),
+            ...(row.collectorNumber ? { collectorNumber: row.collectorNumber } : {}),
+            name: oracleId,
+            commanderLegal: true,
+            lastPriceUsd: price,
+            priceUpdatedAt: row.updatedAt || now,
+            addedAt: row.updatedAt || now,
+            updatedAt: row.updatedAt || now,
+            deletedAt: null,
+          });
+        }
+
+        if (items.length === 0) return;
+
+        const collectionRecord: CollectionRecord = {
+          id: defaultId,
+          name: DEFAULT_COLLECTION_NAME,
+          kind: 'collection',
+          countsAsOwned: true,
+          isDefault: true,
+          bucketCount: DEFAULT_COLLECTION_BUCKET_COUNT,
+          totalCards,
+          uniqueItems: items.length,
+          estimatedUsd: Math.round(estimatedUsd * 100) / 100,
+          unpricedCount,
+          lastPriceUpdatedAt: now,
+          visibility: 'private',
+          ownerUid: null,
+          revision: 0,
+          syncStatus: 'local',
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+        };
+
+        await tx.table<CollectionRecord, string>('collections').put(collectionRecord);
+        await tx.table<CollectionItemRecord, string>('collectionItems').bulkPut(items);
+        await tx.table<CollectionChunkStateRecord, string>('collectionChunkState').bulkPut(
+          Array.from(dirtyBuckets).map((bucket) => ({
+            id: buildCollectionChunkStateId(defaultId, bucket),
+            collectionId: defaultId,
+            bucket,
+            dirty: 1 as const,
+            revision: 0,
+          })),
+        );
+      });
   }
 }
 

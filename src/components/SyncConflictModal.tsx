@@ -17,6 +17,7 @@ import type {
   CloudDeckRecord,
   SyncConflict,
 } from '../types/cloud.js';
+import type { CloudCollectionRecord, CollectionRecord } from '../types/collection.js';
 
 export type ConflictResolution = 'keep-cloud' | 'keep-local' | 'keep-both';
 
@@ -110,6 +111,29 @@ function buildSideSummaries(conflict: SyncConflict): {
         description: cloudDeck.description,
         deletedAt: cloudDeck.deletedAt,
         metaBadge: `Visibility: ${cloudDeck.visibility}`,
+      },
+    };
+  }
+
+  if (conflict.kind === 'collection') {
+    const localCol = conflict.localRecord as CollectionRecord;
+    const cloudCol = conflict.cloudRecord as CloudCollectionRecord;
+    return {
+      local: {
+        name: localCol.name,
+        countLabel: `${localCol.totalCards} cards (${localCol.uniqueItems} unique) · $${localCol.estimatedUsd.toFixed(2)}`,
+        updatedAt: localCol.updatedAt,
+        description: localCol.description,
+        deletedAt: localCol.deletedAt,
+        metaBadge: `Collection · ${localCol.visibility}`,
+      },
+      cloud: {
+        name: cloudCol.name,
+        countLabel: `${cloudCol.totalCards} cards (${cloudCol.uniqueItems} unique) · $${cloudCol.estimatedUsd.toFixed(2)}`,
+        updatedAt: cloudCol.updatedAt,
+        description: cloudCol.description,
+        deletedAt: cloudCol.deletedAt,
+        metaBadge: `Collection · ${cloudCol.visibility}`,
       },
     };
   }

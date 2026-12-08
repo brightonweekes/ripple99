@@ -1,4 +1,15 @@
 import type { ManaColor } from '../types/card.js';
+import {
+  DEFAULT_COLLECTION_BUCKET_COUNT,
+  MAX_COLLECTION_BUCKET_COUNT,
+  MAX_COLLECTION_CHUNK_ENTRIES,
+  VALID_COLLECTION_KINDS,
+  type CloudCollectionChunkRecord,
+  type CloudCollectionRecord,
+  type CollectionKind,
+  type CompactCloudCollectionItem,
+} from '../types/collection.js';
+import type { CardFinish } from '../types/scanner.js';
 
 export type DeckVisibility = 'private' | 'friends' | 'link' | 'public';
 
@@ -73,6 +84,8 @@ export const MAX_CARDLIST_NOTE_LEN = 120;
 export const MAX_DECK_CARD_QTY = 99;
 export const MAX_COMMANDER_IDS = 2;
 export const MAX_CLOUD_PAYLOAD_BYTES = 40000;
+export const MAX_COLLECTION_CHUNK_BYTES = 750000;
+export const MAX_COLLECTION_ITEM_QTY = 9999;
 
 export const VALID_DECK_VISIBILITIES: readonly DeckVisibility[] = [
   'private',
@@ -914,6 +927,187 @@ export function buildSharedDeckUrl(origin: string, pathname: string, deckId: str
   const url = buildBaseHttpUrl(origin, pathname, 'shared deck URL');
   url.searchParams.set('deck', trimmedId);
   return url.toString();
+}
+
+/**
+ * Builds an absolute shared cloud collection URL (`<origin><pathname>?collection=<collectionId>`).
+ */
+export function buildSharedCollectionUrl(
+  origin: string,
+  pathname: string,
+  collectionId: string,
+): string {
+  const trimmedId = typeof collectionId === 'string' ? collectionId.trim() : '';
+  if (!RE_DECK_ID.test(trimmedId)) {
+    throw new Error('Invalid collection ID for shared collection URL.');
+  }
+
+  const url = buildBaseHttpUrl(origin, pathname, 'shared collection URL');
+  url.searchParams.set('collection', trimmedId);
+  return url.toString();
+}
+
+/**
+ * Parses an optional `?collection=<id>` cloud share parameter from a URL search string.
+ */
+export function parseSharedCollectionIdFromSearch(search: string): string | null {
+  if (typeof search !== 'string' || !search.trim()) return null;
+  try {
+    const params = new URLSearchParams(search);
+    const raw = params.get('collection')?.trim() ?? '';
+    return raw && RE_DECK_ID.test(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+const VALID_COLLECTION_KIND_SET: ReadonlySet<string> = new Set(VALID_COLLECTION_KINDS);
+
+function sanitizeCollectionFinish(finish: unknown): CardFinish {
+  if (finish === 'foil' || finish === 'etched' || finish === 'nonfoil') return finish;
+  return 'nonfoil';
+}
+
+/**
+ * Sanitizes and validates a collection header document before writing to Firestore `/collections/{id}`.
+ */
+export function sanitizeCollectionHeaderForCloud(
+  payload: CloudCollectionRecord,
+): CloudCollectionRecord {
+  const kind: CollectionKind =
+    typeof payload.kind === 'string' && VALID_COLLECTION_KIND_SET.has(payload.kind)
+      ? (payload.kind as CollectionKind)
+      : 'collection';
+  const base = buildBaseCloudMetadata(payload, 'My Collection');
+  const rawBucketCount = Number.isFinite(payload.bucketCount)
+    ? Math.floor(payload.bucketCount)
+    : DEFAULT_COLLECTION_BUCKET_COUNT;
+  const bucketCount =
+    rawBucketCount <= DEFAULT_COLLECTION_BUCKET_COUNT
+      ? DEFAULT_COLLECTION_BUCKET_COUNT
+      : rawBucketCount <= 16
+        ? 16
+        : MAX_COLLECTION_BUCKET_COUNT;
+
+  const sanitized: CloudCollectionRecord = {
+    ...(base as unknown as CloudCollectionRecord),
+    kind,
+    countsAsOwned: Boolean(payload.countsAsOwned),
+    bucketCount,
+    totalCards: Math.max(0, Math.floor(Number.isFinite(payload.totalCards) ? payload.totalCards : 0)),
+    uniqueItems: Math.max(
+      0,
+      Math.floor(Number.isFinite(payload.uniqueItems) ? payload.uniqueItems : 0),
+    ),
+    estimatedUsd:
+      Number.isFinite(payload.estimatedUsd) && payload.estimatedUsd >= 0
+        ? Math.round(payload.estimatedUsd * 100) / 100
+        : 0,
+  };
+  assertWithinCloudByteLimit(sanitized, 'Collection header');
+  return sanitized;
+}
+
+/**
+ * Sanitizes and validates a collection chunk document before writing to Firestore `/collections/{id}/chunks/{bucket}`.
+ */
+export function sanitizeCollectionChunkForCloud(
+  chunk: CloudCollectionChunkRecord,
+): CloudCollectionChunkRecord {
+  const bucket = Number.isFinite(chunk.bucket)
+    ? Math.max(0, Math.min(MAX_COLLECTION_BUCKET_COUNT - 1, Math.floor(chunk.bucket)))
+    : 0;
+  const cleanEntries: Record<string, CompactCloudCollectionItem> = {};
+  let count = 0;
+
+  for (const [rawKey, rawItem] of Object.entries(chunk.entries ?? {})) {
+    const key = rawKey.trim();
+    if (!isSafeRecordKey(key) || key.length > 80) continue;
+    if (!rawItem || typeof rawItem !== 'object') continue;
+    if (count >= MAX_COLLECTION_CHUNK_ENTRIES) {
+      throw new Error(
+        `Collection chunk ${bucket} exceeds maximum of ${MAX_COLLECTION_CHUNK_ENTRIES} entries.`,
+      );
+    }
+
+    const oracleId = typeof rawItem.o === 'string' ? safeSlice(rawItem.o.trim(), 64) : '';
+    if (!oracleId) continue;
+
+    const qty = Number.isFinite(rawItem.q)
+      ? Math.max(0, Math.min(MAX_COLLECTION_ITEM_QTY, Math.floor(rawItem.q)))
+      : 0;
+    const isDeleted = typeof rawItem.d === 'string' && rawItem.d.length >= 10;
+    if (qty === 0 && !isDeleted) continue;
+
+    const cleanItem: CompactCloudCollectionItem = {
+      o: oracleId,
+      f: sanitizeCollectionFinish(rawItem.f),
+      q: isDeleted ? 0 : qty,
+      nm:
+        typeof rawItem.nm === 'string' && rawItem.nm.trim()
+          ? safeSlice(rawItem.nm.trim(), 160)
+          : oracleId,
+      cl: Boolean(rawItem.cl),
+      u:
+        typeof rawItem.u === 'string' && rawItem.u.length >= 10
+          ? safeSlice(rawItem.u, 40)
+          : new Date().toISOString(),
+    };
+
+    if (typeof rawItem.s === 'string' && rawItem.s.trim()) {
+      cleanItem.s = safeSlice(rawItem.s.trim().toLowerCase(), 64);
+    }
+    if (typeof rawItem.sc === 'string' && rawItem.sc.trim()) {
+      cleanItem.sc = safeSlice(rawItem.sc.trim().toLowerCase(), 12);
+    }
+    if (typeof rawItem.sn === 'string' && rawItem.sn.trim()) {
+      cleanItem.sn = safeSlice(rawItem.sn.trim(), 100);
+    }
+    if (typeof rawItem.cn === 'string' && rawItem.cn.trim()) {
+      cleanItem.cn = safeSlice(rawItem.cn.trim(), 24);
+    }
+    if (Array.isArray(rawItem.tl) && rawItem.tl.length > 0) {
+      cleanItem.tl = sanitizeStringList(rawItem.tl, 8, 32);
+    }
+    if (typeof rawItem.p === 'number' && Number.isFinite(rawItem.p) && rawItem.p >= 0) {
+      cleanItem.p = Math.round(rawItem.p * 100) / 100;
+    } else if (rawItem.p === null) {
+      cleanItem.p = null;
+    }
+    if (typeof rawItem.nt === 'string' && rawItem.nt.trim()) {
+      cleanItem.nt = safeSlice(rawItem.nt.trim(), MAX_CARDLIST_NOTE_LEN);
+    }
+    if (typeof rawItem.a === 'string' && rawItem.a.length >= 10) {
+      cleanItem.a = safeSlice(rawItem.a, 40);
+    }
+    if (isDeleted && rawItem.d) {
+      cleanItem.d = safeSlice(rawItem.d, 40);
+    }
+
+    cleanEntries[key] = cleanItem;
+    count += 1;
+  }
+
+  const sanitized: CloudCollectionChunkRecord = {
+    collectionId: safeSlice(chunk.collectionId.trim(), MAX_DECK_ID_LEN),
+    bucket,
+    ownerUid: chunk.ownerUid,
+    entries: cleanEntries,
+    revision: Number.isFinite(chunk.revision) ? Math.max(1, Math.floor(chunk.revision)) : 1,
+    updatedAt:
+      typeof chunk.updatedAt === 'string' && chunk.updatedAt.length >= 10
+        ? safeSlice(chunk.updatedAt, 40)
+        : new Date().toISOString(),
+  };
+
+  const byteLen = getUtf8ByteLength(JSON.stringify(sanitized));
+  if (byteLen > MAX_COLLECTION_CHUNK_BYTES) {
+    throw new Error(
+      `Collection chunk ${bucket} payload exceeds maximum cloud size of ${MAX_COLLECTION_CHUNK_BYTES} bytes (got ${byteLen} bytes).`,
+    );
+  }
+
+  return sanitized;
 }
 
 function extractErrorCodeAndMessage(err: unknown): { code: string; rawMessage: string } {

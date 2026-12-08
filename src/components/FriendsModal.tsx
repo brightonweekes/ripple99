@@ -1,5 +1,6 @@
 import {
   AlertCircle,
+  BookMarked,
   Check,
   ChevronDown,
   ChevronRight,
@@ -27,6 +28,7 @@ import type {
   FriendshipRecord,
   UserProfile,
 } from '../types/cloud.js';
+import type { FriendCollectionSummary } from '../types/collection.js';
 import { ColorIdentityBadges } from './ManaSymbol.js';
 
 export interface FriendsModalProps {
@@ -35,6 +37,7 @@ export interface FriendsModalProps {
   currentProfile: UserProfile | null;
   friendships: FriendshipRecord[];
   friendDecksByUid: Record<string, FriendDeckSummary[]>;
+  friendCollectionsByUid?: Record<string, FriendCollectionSummary[]>;
   loading: boolean;
   busyId: string | null;
   error: string | null;
@@ -48,6 +51,7 @@ export interface FriendsModalProps {
   onLoadFriendDecks: (friendUid: string) => Promise<void>;
   onOpenSharedDeck: (deckId: string) => Promise<void>;
   onCloneSharedDeck: (deckId: string) => Promise<void>;
+  onOpenSharedCollection?: (collectionId: string) => Promise<void>;
 }
 
 const VISIBILITY_META: Readonly<Record<DeckVisibility, { label: string; className: string }>> = {
@@ -215,6 +219,7 @@ export function FriendsModal({
   currentProfile,
   friendships,
   friendDecksByUid,
+  friendCollectionsByUid = {},
   loading,
   busyId,
   error,
@@ -228,6 +233,7 @@ export function FriendsModal({
   onLoadFriendDecks,
   onOpenSharedDeck,
   onCloneSharedDeck,
+  onOpenSharedCollection,
 }: FriendsModalProps) {
   const titleId = useId();
   const [targetHandle, setTargetHandle] = useState(prefillFriendHandle ?? '');
@@ -613,6 +619,7 @@ export function FriendsModal({
                       const other = getOtherMember(friend, currentUser!.uid);
                       const isExpanded = expandedFriendUid === other.uid;
                       const decks = friendDecksByUid[other.uid];
+                      const friendCols = friendCollectionsByUid[other.uid] ?? [];
                       const isLoadingDecks = busyId === other.uid || (isExpanded && decks === undefined && loading);
                       const isRemoving = busyId === friend.id;
 
@@ -720,6 +727,45 @@ export function FriendsModal({
                                       onClone={() => invokeSafely(() => onCloneSharedDeck(deck.id))}
                                     />
                                   ))}
+                                </div>
+                              )}
+
+                              {friendCols.length > 0 && (
+                                <div className="space-y-2 border-t border-slate-800/80 pt-2.5">
+                                  <span className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-200">
+                                    <BookMarked className="h-3.5 w-3.5 text-amber-400" />
+                                    Shared Collections &amp; Trade Binders
+                                  </span>
+                                  <div className="space-y-1.5">
+                                    {friendCols.map((col) => (
+                                      <div
+                                        key={col.id}
+                                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/90 p-2.5"
+                                      >
+                                        <div className="min-w-0">
+                                          <div className="truncate text-xs font-bold text-slate-100">
+                                            {col.name}
+                                          </div>
+                                          <div className="font-mono text-[10px] text-slate-400">
+                                            {col.totalCards.toLocaleString()} cards · $
+                                            {col.estimatedUsd.toFixed(2)} USD
+                                          </div>
+                                        </div>
+                                        {onOpenSharedCollection && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              invokeSafely(() => onOpenSharedCollection(col.id))
+                                            }
+                                            className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
+                                          >
+                                            <ExternalLink className="h-3 w-3" />
+                                            View Collection
+                                          </button>
+                                        )}
+                                      </div>
+                                    ))}
+                                  </div>
                                 </div>
                               )}
                             </div>

@@ -4,13 +4,20 @@ import {
   buildSharedDeckUrl,
   humanizeCloudError,
   parseCloudUrlIntents,
+  parseSharedCollectionIdFromSearch,
 } from './cloud/validation.js';
+import { unpackSharedCollectionChunks } from './cloud/collectionSync.js';
 import { AccountModal } from './components/AccountModal.js';
 import { ActiveFilterBar } from './components/ActiveFilterBar.js';
 import { AuthModal } from './components/AuthModal.js';
 import { BudgetSwapsModal } from './components/BudgetSwapsModal.js';
 import { CardDetailModal } from './components/CardDetailModal.js';
 import { CardGrid } from './components/CardGrid.js';
+import {
+  CollectionsWorkspace,
+  type SharedCollectionPreview,
+} from './components/CollectionsWorkspace.js';
+import { CommandersICanBuildModal } from './components/CommandersICanBuildModal.js';
 import { DeckAuditModal } from './components/DeckAuditModal.js';
 import { DeckManagerModal, type DeckManagerTab } from './components/DeckManagerModal.js';
 import { DeckWorkspace } from './components/DeckWorkspace.js';
@@ -36,6 +43,7 @@ import {
   hydrateCloudDeckToClonedDraft,
   useCloudSync,
 } from './hooks/useCloudSync.js';
+import { useCollections } from './hooks/useCollections.js';
 import { useDeckDraft, type DeckActionNotice } from './hooks/useDeckDraft.js';
 import { useFriends } from './hooks/useFriends.js';
 import { collectDeckExcludedCardIds } from './search/budgetSwapEngine.js';
@@ -98,7 +106,7 @@ export function hasCloudUrlIntent(search: string): boolean {
   if (!search || typeof search !== 'string') return false;
   try {
     const intents = parseCloudUrlIntents(search);
-    if (intents.sharedDeckId || intents.addFriendHandle) {
+    if (intents.sharedDeckId || intents.addFriendHandle || parseSharedCollectionIdFromSearch(search)) {
       return true;
     }
     const params = new URLSearchParams(search);
@@ -132,6 +140,8 @@ export function App() {
     resolveCards,
     runOneOffSearch,
     findBudgetSwaps,
+    setCollectionIndex,
+    analyzeBuildCommanders,
   } = useCardSearch();
 
   const [hasCloudUrlIntentOnMount] = useState(() =>
@@ -191,6 +201,15 @@ export function App() {
   const lockIdentityRef = useRef(deck.lockSearchToCommanderIdentity);
   lockIdentityRef.current = deck.lockSearchToCommanderIdentity;
 
+  const collectionsState = useCollections({
+    activeUid: cloudAuth.user?.uid ?? null,
+    activeHandle: cloudAuth.profile?.handle,
+    onCollectionMutated: handleDeckMutated,
+    onCollectionIndexChanged: setCollectionIndex,
+  });
+  const reloadCollectionsRef = useRef(collectionsState.reloadCollectionsFromDb);
+  reloadCollectionsRef.current = collectionsState.reloadCollectionsFromDb;
+
   const cloudSync = useCloudSync({
     user: cloudAuth.user,
     profile: cloudAuth.profile,
@@ -198,7 +217,10 @@ export function App() {
     savedDecks,
     onSignOut: cloudAuth.signOut,
     onExternalDecksUpdated: async (meta) => {
-      await refreshSavedDecksRef.current();
+      await Promise.all([
+        refreshSavedDecksRef.current(),
+        reloadCollectionsRef.current(),
+      ]);
       const nextIdentity = await reloadActiveDeckRef.current((ids) =>
         resolveCards({ ids }).then((res) => res.byId),
       );
@@ -222,6 +244,15 @@ export function App() {
   const [deckManagerTab, setDeckManagerTab] = useState<DeckManagerTab | null>(null);
   const [auditModalOpen, setAuditModalOpen] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [scannerTargetCollectionId, setScannerTargetCollectionId] = useState<string | null>(null);
+  const [commandersAnalyzerState, setCommandersAnalyzerState] = useState<{
+    open: boolean;
+    collectionId: string;
+  }>({ open: false, collectionId: '__all_owned__' });
+  const [sharedCollectionPreview, setSharedCollectionPreview] =
+    useState<SharedCollectionPreview | null>(null);
+  const [sharedCollectionLoading, setSharedCollectionLoading] = useState(false);
+  const [sharedCollectionError, setSharedCollectionError] = useState<string | null>(null);
   const [budgetSwapModalState, setBudgetSwapModalState] = useState<{
     open: boolean;
     targetCardId: string | null;
@@ -352,6 +383,69 @@ export function App() {
     [cloudAuth.isConfigured, friends],
   );
 
+  const openSharedCollectionById = useCallback(
+    async (collectionId: string) => {
+      setActiveTab('collections');
+      setSharedCollectionPreview(null);
+      setSharedCollectionError(null);
+      setSharedCollectionLoading(true);
+      try {
+        const fetched = await friends.loadSharedCollection(collectionId);
+        if (!fetched) {
+          setSharedCollectionError(
+            cloudAuth.isConfigured
+              ? 'This shared collection could not be found, or its owner has made it private.'
+              : 'Cloud sharing is not configured in this build.',
+          );
+          return;
+        }
+        const unpackedItems = unpackSharedCollectionChunks(fetched.collection, fetched.chunks);
+        setSharedCollectionPreview({
+          collection: fetched.collection,
+          items: unpackedItems,
+        });
+      } catch (err) {
+        setSharedCollectionError(humanizeCloudError(err).message);
+      } finally {
+        setSharedCollectionLoading(false);
+      }
+    },
+    [cloudAuth.isConfigured, friends],
+  );
+
+  const handleCopySharedCollection = useCallback(
+    async (preview: SharedCollectionPreview) => {
+      const created = await collectionsState.createNewCollection({
+        name: `${preview.collection.name} (Copy)`,
+        description: preview.collection.description,
+        kind: preview.collection.kind,
+        countsAsOwned: false,
+      });
+      await collectionsState.batchAddItemsToCollection(
+        created.id,
+        preview.items.map((item) => ({
+          oracleId: item.oracleId,
+          scryfallId: item.scryfallId,
+          finish: item.finish,
+          quantityDelta: item.quantity,
+          setCode: item.setCode,
+          setName: item.setName,
+          collectorNumber: item.collectorNumber,
+          treatmentLabels: item.treatmentLabels,
+          name: item.name,
+          commanderLegal: item.commanderLegal,
+          priceUsd: item.lastPriceUsd,
+          note: item.note,
+        })),
+      );
+      setSharedCollectionPreview(null);
+      setCloudNotice({
+        message: `Copied "${preview.collection.name}" (${preview.items.length} entries) to your collections.`,
+      });
+    },
+    [collectionsState],
+  );
+
   const cloneCloudDeckRecord = useCallback(
     async (sourceDeck: CloudDeckRecord) => {
       try {
@@ -452,15 +546,20 @@ export function App() {
     handledCloudUrlRef.current = true;
 
     const { sharedDeckId, addFriendHandle } = parseCloudUrlIntents(window.location.search);
+    const sharedCollectionId = parseSharedCollectionIdFromSearch(window.location.search);
     if (sharedDeckId) {
       stripUrlQueryParams('deck');
       void openSharedDeckById(sharedDeckId);
+    }
+    if (sharedCollectionId) {
+      stripUrlQueryParams('collection');
+      void openSharedCollectionById(sharedCollectionId);
     }
     if (addFriendHandle) {
       stripUrlQueryParams('addFriend');
       setPendingFriendHandle(addFriendHandle);
     }
-  }, [openSharedDeckById]);
+  }, [openSharedCollectionById, openSharedDeckById]);
 
   // Hydrate SEO launch deep links (`?commander=`, `?theme=`, `?budget=`, `?tool=`) once catalog is ready
   useEffect(() => {
@@ -1360,6 +1459,7 @@ export function App() {
           <FilterSidebar
             filter={filter}
             commanders={deck.commanders}
+            collections={collectionsState.collections}
             mobileOpen={mobileFiltersOpen}
             onCloseMobile={() => setMobileFiltersOpen(false)}
             onUpdateFilter={updateFilter}
@@ -1387,6 +1487,7 @@ export function App() {
 
             <ActiveFilterBar
               filter={filter}
+              collections={collectionsState.collections}
               searchResult={searchResult}
               isSearching={isSearching}
               viewMode={viewMode}
@@ -1411,6 +1512,68 @@ export function App() {
             />
           </main>
         </div>
+      ) : activeTab === 'collections' ? (
+        <CollectionsWorkspace
+          collections={collectionsState.collections}
+          activeCollectionId={collectionsState.activeCollectionId}
+          activeCollection={collectionsState.activeCollection}
+          activeItems={collectionsState.activeItems}
+          allOwnedSummary={collectionsState.allOwnedSummary}
+          isLoading={collectionsState.isLoading}
+          isRefreshingPrices={collectionsState.isRefreshingPrices}
+          priceRefreshProgress={collectionsState.priceRefreshProgress}
+          priceRefreshError={collectionsState.priceRefreshError}
+          cloudUser={cloudAuth.user}
+          isCloudConfigured={cloudAuth.isConfigured}
+          isCloudSyncing={cloudSync.isSyncing}
+          sharedPreview={sharedCollectionPreview}
+          sharedPreviewLoading={sharedCollectionLoading}
+          sharedPreviewError={sharedCollectionError}
+          onDismissSharedPreview={() => {
+            setSharedCollectionPreview(null);
+            setSharedCollectionError(null);
+          }}
+          onCopySharedCollection={handleCopySharedCollection}
+          onSelectCollection={collectionsState.selectCollection}
+          onCreateCollection={collectionsState.createNewCollection}
+          onUpdateCollection={collectionsState.updateCollection}
+          onDeleteCollection={collectionsState.deleteCollection}
+          onAddCompactCard={collectionsState.addCompactCardToCollection}
+          onBatchImportItems={collectionsState.batchAddItemsToCollection}
+          onSetItemQuantity={collectionsState.setItemQuantity}
+          onEditItem={collectionsState.editItem}
+          onMoveOrCopyItem={collectionsState.moveOrCopyItems}
+          onRefreshPrices={collectionsState.refreshPrices}
+          onOpenScannerForCollection={(colId) => {
+            setScannerTargetCollectionId(colId);
+            setScannerOpen(true);
+          }}
+          onOpenCommandersAnalyzer={(colId) => {
+            setCommandersAnalyzerState({ open: true, collectionId: colId });
+          }}
+          onFilterCatalogByCollection={(colId) => {
+            updateFilter(
+              {
+                collectionFilterMode: 'in',
+                collectionIds: [colId],
+              },
+              { immediate: true },
+            );
+            setActiveTab('search');
+          }}
+          runOneOffSearch={runOneOffSearch}
+          resolveCardsByNames={(names) => resolveCards({ names }).then((r) => r.byName)}
+          resolveCardsByIds={(ids) => resolveCards({ ids }).then((r) => r.byId)}
+          onInspectCard={handleInspectRawCard}
+          onSyncNow={async () => {
+            await cloudSync.syncNow();
+          }}
+          onOpenAuth={() => {
+            cloudAuth.activateCloud();
+            cloudAuth.clearError();
+            setAuthModalOpen(true);
+          }}
+        />
       ) : (
         <DeckWorkspace
           deck={deck}
@@ -1612,6 +1775,7 @@ export function App() {
         currentProfile={cloudAuth.profile}
         friendships={friends.friendships}
         friendDecksByUid={friends.friendDecksByUid}
+        friendCollectionsByUid={friends.friendCollectionsByUid}
         loading={friends.loading}
         busyId={friends.busyPairId}
         error={friends.error}
@@ -1637,6 +1801,43 @@ export function App() {
           await openSharedDeckById(deckId);
         }}
         onCloneSharedDeck={handleCloneFriendDeckById}
+        onOpenSharedCollection={async (collectionId) => {
+          setFriendsModalOpen(false);
+          await openSharedCollectionById(collectionId);
+        }}
+      />
+
+      {/* Commanders I Can Build Analyzer Modal */}
+      <CommandersICanBuildModal
+        open={commandersAnalyzerState.open}
+        collections={collectionsState.collections}
+        initialCollectionId={commandersAnalyzerState.collectionId}
+        analyzeBuildCommanders={analyzeBuildCommanders}
+        onStartDeckWithCommander={(commander, filterCollectionIds) => {
+          const nextIdentity = setCommander(commander);
+          const seedProfile = extractRippleProfile([commander]);
+          setRippleSeedCards([commander]);
+          updateFilter(
+            {
+              rippleSeedIds: [commander.id],
+              rippleMode: 'all',
+              rippleHookKey: null,
+              themes: seedProfile.defaultThemes,
+              themeQuery: '',
+              roles: [],
+              commanderOnly: false,
+              partnerType: null,
+              colorIdentity: nextIdentity ?? commander.colorIdentity,
+              collectionFilterMode: 'in',
+              collectionIds: filterCollectionIds,
+              sortBy: 'synergy',
+            },
+            { immediate: true },
+          );
+          setActiveTab('search');
+        }}
+        onInspectCard={handleInspectRawCard}
+        onClose={() => setCommandersAnalyzerState((s) => ({ ...s, open: false }))}
       />
 
       {/* Cloud Sync Conflict Resolution Modal */}
@@ -1678,6 +1879,13 @@ export function App() {
           <CardScannerModal
             open={scannerOpen}
             activeDeck={deck}
+            collections={collectionsState.collections}
+            targetCollectionId={scannerTargetCollectionId}
+            onSelectTargetCollection={setScannerTargetCollectionId}
+            onCreateQuickCollection={(name) =>
+              collectionsState.createNewCollection({ name, kind: 'collection' })
+            }
+            onAddPrintingToCollection={collectionsState.addPrintingToCollection}
             getCardQuantity={getCardQuantity}
             resolveCards={resolveCards}
             suppressEscapeClose={Boolean(inspectedMatch)}

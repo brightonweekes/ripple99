@@ -1,4 +1,4 @@
-import { ROLE_BY_ID, THEME_BY_ID } from '../config/searchConfig.js';
+import { ROLE_BY_ID, THEME_BY_ID, THEME_METADATA } from '../config/searchConfig.js';
 import { isPrimaryLandCard } from '../deck/deckAnalytics.js';
 import type { CompactCard, ManaColor } from '../types/card.js';
 import type { DeckCardEntry, DeckDraft } from '../types/deck.js';
@@ -13,7 +13,8 @@ import {
   buildRippleIndex,
   extractRippleProfile,
   prepareRippleMatcher,
-  scoreRippleCard,
+  resolveRippleSearchContext,
+  scoreRippleCardScore,
   type RippleIndex,
   type RippleMatcher,
 } from './rippleEngine.js';
@@ -160,7 +161,29 @@ export interface BudgetSwapIndex {
   landFlags: Uint8Array;
   primaryTypeMasks: Uint8Array;
   roleMasks: Uint8Array;
+  ciMasks: Uint8Array;
+  themeMaskLos: Int32Array;
+  themeMaskHis: Int32Array;
+  extraThemesByIndex: Map<number, string[]> | null;
+  edhrecBonuses: Float64Array;
+  cmcs: Float32Array;
+  prices: Float64Array;
+  ranks: Int32Array;
+  eligibleLandScratch: Int32Array;
+  eligibleSpellScratch: Int32Array;
+  hasDuplicateOracleIds: boolean;
 }
+
+export interface BudgetSwapPrecomputedMasks {
+  ciMasks?: Uint8Array;
+  themeMaskLos?: Int32Array;
+  themeMaskHis?: Int32Array;
+  extraThemesByIndex?: Map<number, string[]> | null;
+}
+
+const SWAP_THEME_INDEX_MAP = new Map<string, number>(
+  THEME_METADATA.map((theme, index) => [theme.id, index]),
+);
 
 const ROLE_BIT_BY_NAME: Record<string, number> = {
   ramp: 1 << 0,
@@ -173,13 +196,9 @@ const ROLE_BIT_BY_NAME: Record<string, number> = {
 };
 
 function popcount32(x: number): number {
-  let n = x | 0;
-  let c = 0;
-  while (n !== 0) {
-    n &= n - 1;
-    c++;
-  }
-  return c;
+  let n = x - ((x >>> 1) & 0x55555555);
+  n = (n & 0x33333333) + ((n >>> 2) & 0x33333333);
+  return (((n + (n >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
 }
 
 function encodePrimaryTypeMask(typeLower: string): number {
@@ -251,6 +270,7 @@ function formatLandMaskColors(mask: number): string {
 export function buildBudgetSwapIndex(
   cards: readonly CompactCard[],
   rippleIndex?: RippleIndex,
+  precomputed?: BudgetSwapPrecomputedMasks,
 ): BudgetSwapIndex {
   const len = cards.length;
   const rIdx = rippleIndex ?? buildRippleIndex(cards);
@@ -259,11 +279,77 @@ export function buildBudgetSwapIndex(
   const landFlags = new Uint8Array(len);
   const primaryTypeMasks = new Uint8Array(len);
   const roleMasks = new Uint8Array(len);
+  const needCi = !precomputed?.ciMasks;
+  const ciMasks = precomputed?.ciMasks ?? new Uint8Array(len);
+  const needThemes = !precomputed?.themeMaskLos || !precomputed?.themeMaskHis;
+  const themeMaskLos = precomputed?.themeMaskLos ?? new Int32Array(len);
+  const themeMaskHis = precomputed?.themeMaskHis ?? new Int32Array(len);
+  let extraThemesByIndex: Map<number, string[]> | null = needThemes
+    ? null
+    : (precomputed?.extraThemesByIndex ?? null);
+  const edhrecBonuses = new Float64Array(len);
+  const cmcs = new Float32Array(len);
+  const prices = new Float64Array(len);
+  const ranks = new Int32Array(len);
+  const seenOracle = new Set<string>();
+  let hasDuplicateOracleIds = false;
+
+  const cleanLowers = rIdx.cleanLowers;
+  const rawLowers = rIdx.rawLowers;
+  const typeLowers = rIdx.typeLowers;
 
   for (let i = 0; i < len; i++) {
     const card = cards[i]!;
-    const cleanLower = rIdx.cleanLowers[i] ?? card.oracleText.toLowerCase();
-    const typeLower = rIdx.typeLowers[i] ?? card.typeLine.toLowerCase();
+    const cleanLower = cleanLowers[i] ?? rawLowers?.[i] ?? card.oracleText.toLowerCase();
+    const typeLower = typeLowers[i] ?? card.typeLine.toLowerCase();
+
+    if (card.oracleId) {
+      if (seenOracle.has(card.oracleId)) {
+        hasDuplicateOracleIds = true;
+      } else {
+        seenOracle.add(card.oracleId);
+      }
+    }
+
+    cmcs[i] = card.cmc;
+    prices[i] = card.priceUsd !== null ? card.priceUsd : Number.NaN;
+    ranks[i] = card.edhrecRank !== null ? card.edhrecRank : 99999;
+    edhrecBonuses[i] =
+      card.edhrecRank !== null
+        ? Math.max(-8, 12 - Math.log10(card.edhrecRank + 1) * 3.5)
+        : -10;
+
+    if (needCi && card.colorIdentity.length > 0) {
+      let cMask = 0;
+      for (let c = 0; c < card.colorIdentity.length; c++) {
+        cMask |= COLOR_TO_LAND_BIT[card.colorIdentity[c]!] ?? 0;
+      }
+      ciMasks[i] = cMask;
+    }
+
+    if (needThemes && card.themes.length > 0) {
+      let lo = 0;
+      let hi = 0;
+      let extra: string[] | null = null;
+      for (let t = 0; t < card.themes.length; t++) {
+        const th = card.themes[t]!;
+        const idx = SWAP_THEME_INDEX_MAP.get(th);
+        if (idx === undefined || idx >= 60) {
+          if (!extra) extra = [];
+          extra.push(th);
+        } else if (idx < 30) {
+          lo |= 1 << idx;
+        } else {
+          hi |= 1 << (idx - 30);
+        }
+      }
+      themeMaskLos[i] = lo;
+      themeMaskHis[i] = hi;
+      if (extra !== null) {
+        if (!extraThemesByIndex) extraThemesByIndex = new Map<number, string[]>();
+        extraThemesByIndex.set(i, extra);
+      }
+    }
 
     primaryTypeMasks[i] = encodePrimaryTypeMask(typeLower);
 
@@ -274,52 +360,120 @@ export function buildBudgetSwapIndex(
     roleMasks[i] = rMask;
 
     let eff = 0;
-    if (RE_COUNTERSPELL.test(cleanLower)) eff |= 1 << SWAP_EFFECT_BITS.COUNTERSPELL;
-    if (RE_MASS_BOUNCE.test(cleanLower)) eff |= 1 << SWAP_EFFECT_BITS.MASS_BOUNCE;
-    if (RE_MASS_WIPE.test(cleanLower)) eff |= 1 << SWAP_EFFECT_BITS.MASS_DESTROY_EXILE;
-    if (RE_SPOT_BOUNCE.test(cleanLower)) {
-      if (cleanLower.includes('overload')) {
-        eff |= 1 << SWAP_EFFECT_BITS.MASS_BOUNCE;
-      } else {
-        eff |= 1 << SWAP_EFFECT_BITS.SPOT_BOUNCE;
+    if (cleanLower.length > 0) {
+      if (cleanLower.includes('counter target') && RE_COUNTERSPELL.test(cleanLower)) {
+        eff |= 1 << SWAP_EFFECT_BITS.COUNTERSPELL;
+      }
+      const hasHand = cleanLower.includes('hand');
+      if (hasHand && cleanLower.includes('return')) {
+        if (RE_MASS_BOUNCE.test(cleanLower)) eff |= 1 << SWAP_EFFECT_BITS.MASS_BOUNCE;
+        if (cleanLower.includes('return target') && RE_SPOT_BOUNCE.test(cleanLower)) {
+          if (cleanLower.includes('overload')) {
+            eff |= 1 << SWAP_EFFECT_BITS.MASS_BOUNCE;
+          } else {
+            eff |= 1 << SWAP_EFFECT_BITS.SPOT_BOUNCE;
+          }
+        }
+      }
+      if (
+        (cleanLower.includes(' all') || cleanLower.includes('each creature')) &&
+        RE_MASS_WIPE.test(cleanLower)
+      ) {
+        eff |= 1 << SWAP_EFFECT_BITS.MASS_DESTROY_EXILE;
+      }
+      if (
+        (eff & (1 << SWAP_EFFECT_BITS.MASS_DESTROY_EXILE)) === 0 &&
+        cleanLower.includes(' target') &&
+        (cleanLower.includes('destroy') || cleanLower.includes('exile')) &&
+        RE_SPOT_REMOVAL.test(cleanLower)
+      ) {
+        eff |= 1 << SWAP_EFFECT_BITS.SPOT_DESTROY_EXILE;
+      }
+      if (cleanLower.includes('search your library')) {
+        if (RE_ANY_TUTOR.test(cleanLower)) eff |= 1 << SWAP_EFFECT_BITS.ANY_TUTOR;
+        if (RE_TYPE_TUTOR.test(cleanLower)) eff |= 1 << SWAP_EFFECT_BITS.TYPE_TUTOR;
+        if (!cleanLower.includes('controller may search') && RE_LAND_RAMP.test(cleanLower)) {
+          eff |= 1 << SWAP_EFFECT_BITS.LAND_RAMP_SEARCH;
+        }
+      }
+      if (cleanLower.includes('additional land') && RE_EXTRA_LAND.test(cleanLower)) {
+        eff |= 1 << SWAP_EFFECT_BITS.EXTRA_LAND_DROP;
+      }
+      if (cleanLower.includes('add')) {
+        if (RE_MANA_PRODUCER.test(cleanLower)) eff |= 1 << SWAP_EFFECT_BITS.MANA_PRODUCER;
+        if (cleanLower.includes('sacrifice') && RE_SAC_FOR_MANA.test(cleanLower)) {
+          eff |= 1 << SWAP_EFFECT_BITS.SAC_FOR_MANA;
+        }
+      }
+      if (
+        cleanLower.includes('less') &&
+        cleanLower.includes('cost') &&
+        RE_COST_REDUCER.test(cleanLower)
+      ) {
+        eff |= 1 << SWAP_EFFECT_BITS.COST_REDUCER;
+      }
+      if (cleanLower.includes('creatures you control get +') && RE_OVERRUN_PUMP.test(cleanLower)) {
+        eff |= 1 << SWAP_EFFECT_BITS.OVERRUN_PUMP;
+      }
+      if (
+        (cleanLower.includes('token') || cleanLower.includes('twice')) &&
+        RE_TOKEN_MULTIPLIER.test(cleanLower)
+      ) {
+        eff |= 1 << SWAP_EFFECT_BITS.TOKEN_MULTIPLIER;
+      }
+      if (
+        (cleanLower.includes('copy') || cleanLower.includes('populate')) &&
+        RE_TOKEN_CLONE.test(cleanLower)
+      ) {
+        eff |= 1 << SWAP_EFFECT_BITS.TOKEN_CLONE_POPULATE;
+      }
+      if (cleanLower.includes('counter') && RE_COUNTER_MULTIPLIER.test(cleanLower)) {
+        eff |= 1 << SWAP_EFFECT_BITS.COUNTER_MULTIPLIER;
+      }
+      if (
+        (cleanLower.includes('control gain') ||
+          cleanLower.includes('phase out') ||
+          cleanLower.includes('prevented')) &&
+        RE_TEAM_PROTECTION.test(cleanLower)
+      ) {
+        eff |= 1 << SWAP_EFFECT_BITS.TEAM_PROTECTION;
+      }
+      if (cleanLower.includes('whenever an opponent') && RE_TAX_REACTION.test(cleanLower)) {
+        eff |= 1 << SWAP_EFFECT_BITS.TAX_REACTION_ENGINE;
+      }
+      if (cleanLower.includes('draw') && RE_DRAW_ENGINE.test(cleanLower)) {
+        eff |= 1 << SWAP_EFFECT_BITS.DRAW_ENGINE;
+      }
+      if (cleanLower.includes('graveyard') && RE_REANIMATE.test(cleanLower)) {
+        eff |= 1 << SWAP_EFFECT_BITS.REANIMATE_EFFECT;
+      }
+      if (cleanLower.includes('additional combat phase') && RE_EXTRA_COMBAT.test(cleanLower)) {
+        eff |= 1 << SWAP_EFFECT_BITS.EXTRA_COMBAT;
+      }
+      if (cleanLower.includes('additional time') && RE_TRIGGER_DOUBLER.test(cleanLower)) {
+        eff |= 1 << SWAP_EFFECT_BITS.TRIGGER_DOUBLER;
       }
     }
-    if (RE_SPOT_REMOVAL.test(cleanLower) && (eff & (1 << SWAP_EFFECT_BITS.MASS_DESTROY_EXILE)) === 0) {
-      eff |= 1 << SWAP_EFFECT_BITS.SPOT_DESTROY_EXILE;
-    }
-    if (RE_ANY_TUTOR.test(cleanLower)) eff |= 1 << SWAP_EFFECT_BITS.ANY_TUTOR;
-    if (RE_TYPE_TUTOR.test(cleanLower)) eff |= 1 << SWAP_EFFECT_BITS.TYPE_TUTOR;
-    if (!cleanLower.includes('controller may search') && RE_LAND_RAMP.test(cleanLower)) {
-      eff |= 1 << SWAP_EFFECT_BITS.LAND_RAMP_SEARCH;
-    }
-    if (RE_EXTRA_LAND.test(cleanLower)) eff |= 1 << SWAP_EFFECT_BITS.EXTRA_LAND_DROP;
-    if (RE_MANA_PRODUCER.test(cleanLower)) eff |= 1 << SWAP_EFFECT_BITS.MANA_PRODUCER;
-    if (RE_COST_REDUCER.test(cleanLower)) eff |= 1 << SWAP_EFFECT_BITS.COST_REDUCER;
-    if (RE_OVERRUN_PUMP.test(cleanLower)) eff |= 1 << SWAP_EFFECT_BITS.OVERRUN_PUMP;
-    if (RE_TOKEN_MULTIPLIER.test(cleanLower)) eff |= 1 << SWAP_EFFECT_BITS.TOKEN_MULTIPLIER;
-    if (RE_TOKEN_CLONE.test(cleanLower)) eff |= 1 << SWAP_EFFECT_BITS.TOKEN_CLONE_POPULATE;
-    if (RE_COUNTER_MULTIPLIER.test(cleanLower)) eff |= 1 << SWAP_EFFECT_BITS.COUNTER_MULTIPLIER;
-    if (RE_TEAM_PROTECTION.test(cleanLower)) eff |= 1 << SWAP_EFFECT_BITS.TEAM_PROTECTION;
-    if (RE_TAX_REACTION.test(cleanLower)) eff |= 1 << SWAP_EFFECT_BITS.TAX_REACTION_ENGINE;
-    if (RE_DRAW_ENGINE.test(cleanLower)) eff |= 1 << SWAP_EFFECT_BITS.DRAW_ENGINE;
-    if (RE_SAC_FOR_MANA.test(cleanLower)) eff |= 1 << SWAP_EFFECT_BITS.SAC_FOR_MANA;
-    if (RE_REANIMATE.test(cleanLower)) eff |= 1 << SWAP_EFFECT_BITS.REANIMATE_EFFECT;
-    if (RE_EXTRA_COMBAT.test(cleanLower)) eff |= 1 << SWAP_EFFECT_BITS.EXTRA_COMBAT;
-    if (RE_TRIGGER_DOUBLER.test(cleanLower)) eff |= 1 << SWAP_EFFECT_BITS.TRIGGER_DOUBLER;
     effectMasks[i] = eff;
 
     let lf = 0;
     const isFrontLand = isPrimaryLandCard(card);
     if (isFrontLand) {
       lf |= LFLAG_PURE_LAND;
-      if (RE_BASIC_LAND.test(typeLower)) lf |= LFLAG_BASIC_LAND;
-      if (RE_ENTERS_TAPPED_ALWAYS.test(cleanLower)) lf |= LFLAG_ENTERS_TAPPED_ALWAYS;
+      if (typeLower.includes('basic') && RE_BASIC_LAND.test(typeLower)) lf |= LFLAG_BASIC_LAND;
+      if (cleanLower.includes('tapped') && RE_ENTERS_TAPPED_ALWAYS.test(cleanLower)) {
+        lf |= LFLAG_ENTERS_TAPPED_ALWAYS;
+      }
       if (RE_BASIC_SUBTYPES.test(typeLower)) lf |= LFLAG_HAS_BASIC_SUBTYPES;
       landManaMasks[i] = inferLandManaMask(cleanLower, typeLower);
     } else if (typeLower.includes('land')) {
       lf |= LFLAG_MDFC_LAND;
     }
-    if (RE_ARTIFACT_ONLY_BOUNCE.test(cleanLower)) {
+    if (
+      cleanLower.includes('all artifacts') &&
+      cleanLower.includes('hand') &&
+      RE_ARTIFACT_ONLY_BOUNCE.test(cleanLower)
+    ) {
       lf |= LFLAG_ARTIFACT_ONLY_BOUNCE;
     }
     landFlags[i] = lf;
@@ -331,6 +485,17 @@ export function buildBudgetSwapIndex(
     landFlags,
     primaryTypeMasks,
     roleMasks,
+    ciMasks,
+    themeMaskLos,
+    themeMaskHis,
+    extraThemesByIndex,
+    edhrecBonuses,
+    cmcs,
+    prices,
+    ranks,
+    eligibleLandScratch: new Int32Array(len),
+    eligibleSpellScratch: new Int32Array(len),
+    hasDuplicateOracleIds,
   };
 }
 
@@ -434,15 +599,6 @@ function buildAllowedCiMask(colorIdentity: ManaColor[] | null): number {
     mask |= COLOR_TO_LAND_BIT[c] ?? 0;
   }
   return mask;
-}
-
-function cardFitsCiMask(card: CompactCard, allowedMask: number, hasConstraint: boolean): boolean {
-  if (!hasConstraint) return true;
-  for (let c = 0; c < card.colorIdentity.length; c++) {
-    const bit = COLOR_TO_LAND_BIT[card.colorIdentity[c]!] ?? 0;
-    if ((allowedMask & bit) === 0) return false;
-  }
-  return true;
 }
 
 function buildTargetContext(
@@ -694,6 +850,419 @@ function scoreSpellSwapCandidate(
   return { score, confidence, reasons };
 }
 
+const MASS_BOUNCE_BIT = 1 << SWAP_EFFECT_BITS.MASS_BOUNCE;
+const LAND_RAMP_BIT = 1 << SWAP_EFFECT_BITS.LAND_RAMP_SEARCH;
+const UTILITY_REMOVAL_ROLE_MASK = ROLE_BIT_BY_NAME.removal! | ROLE_BIT_BY_NAME.recursion!;
+
+function insertTopCandidate(
+  idx: number,
+  roundedScore: number,
+  cRank: number,
+  cPrice: number,
+  perTargetLimit: number,
+  topCount: number,
+  topIndices: Int32Array,
+  topScores: Float64Array,
+  topRanks: Int32Array,
+  topPrices: Float64Array,
+): number {
+  let pos = topCount < perTargetLimit ? topCount++ : perTargetLimit - 1;
+  while (pos > 0) {
+    const prev = pos - 1;
+    const pScore = topScores[prev]!;
+    if (
+      roundedScore > pScore ||
+      (roundedScore === pScore &&
+        (cRank < topRanks[prev]! ||
+          (cRank === topRanks[prev]! && cPrice < topPrices[prev]!)))
+    ) {
+      topIndices[pos] = topIndices[prev]!;
+      topScores[pos] = pScore;
+      topRanks[pos] = topRanks[prev]!;
+      topPrices[pos] = topPrices[prev]!;
+      pos = prev;
+    } else {
+      break;
+    }
+  }
+  topIndices[pos] = idx;
+  topScores[pos] = roundedScore;
+  topRanks[pos] = cRank;
+  topPrices[pos] = cPrice;
+  return topCount;
+}
+
+function scanLandSwapCandidates(
+  cards: readonly CompactCard[],
+  targetIdx: number,
+  target: CompactCard,
+  sIdx: BudgetSwapIndex,
+  rIdx: RippleIndex,
+  eligibleLandIndices: Int32Array,
+  eligibleLandCount: number,
+  cmdRippleScores: Int16Array | null,
+  perTargetLimit: number,
+  topIndices: Int32Array,
+  topScores: Float64Array,
+  topRanks: Int32Array,
+  topPrices: Float64Array,
+): number {
+  const landFlagsArr = sIdx.landFlags;
+  const landManaMasksArr = sIdx.landManaMasks;
+  const effectMasksArr = sIdx.effectMasks;
+  const roleMasksArr = sIdx.roleMasks;
+  const pricesArr = sIdx.prices;
+  const ranksArr = sIdx.ranks;
+  const edhrecBonuses = sIdx.edhrecBonuses;
+  const enablerMasksArr = rIdx.enablerMasks;
+  const payoffMasksArr = rIdx.payoffMasks;
+  const hasDuplicateOracleIds = sIdx.hasDuplicateOracleIds;
+
+  const targetLandFlags = landFlagsArr[targetIdx]!;
+  const targetLandMana = landManaMasksArr[targetIdx]!;
+  const targetEffMask = effectMasksArr[targetIdx]!;
+  const targetRoleMask = roleMasksArr[targetIdx]!;
+  const targetEnMaskFiltered = enablerMasksArr[targetIdx]! & ~GENERIC_TYPE_RIPPLE_BITS;
+  const targetPayMaskFiltered = payoffMasksArr[targetIdx]! & ~GENERIC_TYPE_RIPPLE_BITS;
+  const targetPrice = target.priceUsd;
+  const targetHasPriceCap = targetPrice !== null;
+  const targetPriceVal = targetPrice ?? 0;
+  const targetCardId = target.id;
+  const targetOracleId = target.oracleId;
+
+  const tManaWubrg = targetLandMana & LMANA_WUBRG_MASK;
+  const targetColorCount = tManaWubrg !== 0 ? popcount32(tManaWubrg) : 0;
+  const isTargetUtilityRemovalLand = (targetRoleMask & UTILITY_REMOVAL_ROLE_MASK) !== 0;
+  const targetIsTribalRestricted = (targetLandMana & LMANA_TRIBAL_RESTRICTED) !== 0;
+  const targetHasBasicSubtypes = (targetLandFlags & LFLAG_HAS_BASIC_SUBTYPES) !== 0;
+  const seenOracleIds = hasDuplicateOracleIds ? new Set<string>() : null;
+
+  let topCount = 0;
+
+  for (let p = 0; p < eligibleLandCount; p++) {
+    const i = eligibleLandIndices[p]!;
+    if (i === targetIdx) continue;
+
+    const cPrice = pricesArr[i]!;
+    if (targetHasPriceCap && cPrice >= targetPriceVal) continue;
+
+    let score = 0;
+    const candFlags = landFlagsArr[i]!;
+    const cMana = landManaMasksArr[i]!;
+
+    if (tManaWubrg !== 0) {
+      const cManaWubrg = cMana & LMANA_WUBRG_MASK;
+      const overlap = tManaWubrg & cManaWubrg;
+      if (overlap !== 0) {
+        const overlapCount = popcount32(overlap);
+        if (overlapCount === targetColorCount) {
+          score += targetColorCount === 2 && popcount32(cManaWubrg) === 2 ? 78 : 66;
+        } else if (!isTargetUtilityRemovalLand) {
+          score += overlapCount * 22;
+        }
+        if (
+          (effectMasksArr[i]! & LAND_RAMP_BIT) !== 0 &&
+          (candFlags & LFLAG_ENTERS_TAPPED_ALWAYS) !== 0
+        ) {
+          score -= 24;
+        }
+      } else if (!isTargetUtilityRemovalLand) {
+        continue;
+      }
+    }
+
+    if ((cMana & LMANA_TRIBAL_RESTRICTED) !== 0 && !targetIsTribalRestricted) {
+      score -= 42;
+    }
+    if (targetHasBasicSubtypes && (candFlags & LFLAG_HAS_BASIC_SUBTYPES) !== 0) {
+      score += 14;
+    }
+    if ((candFlags & LFLAG_ENTERS_TAPPED_ALWAYS) === 0) {
+      score += 22;
+    }
+
+    const roleOverlap = targetRoleMask & roleMasksArr[i]!;
+    if (roleOverlap !== 0) {
+      score += popcount32(roleOverlap) * 44;
+    }
+
+    const effOverlap = targetEffMask & effectMasksArr[i]!;
+    if (effOverlap !== 0) {
+      score += popcount32(effOverlap) * 32;
+    }
+
+    const cRipOverlap =
+      (targetEnMaskFiltered & enablerMasksArr[i]!) |
+      (targetPayMaskFiltered & payoffMasksArr[i]!);
+    if (cRipOverlap !== 0) {
+      score += popcount32(cRipOverlap) * 18;
+    }
+
+    if (score < 42) continue;
+
+    const cmdBonus = cmdRippleScores !== null ? cmdRippleScores[i]! : 0;
+    const totalScore = score + cmdBonus + edhrecBonuses[i]!;
+    if (totalScore < 40) continue;
+
+    if (hasDuplicateOracleIds) {
+      const cand = cards[i]!;
+      if (cand.id === targetCardId) continue;
+      if (targetOracleId && cand.oracleId === targetOracleId) continue;
+      if (seenOracleIds !== null && cand.oracleId) {
+        if (seenOracleIds.has(cand.oracleId)) continue;
+        seenOracleIds.add(cand.oracleId);
+      }
+    }
+
+    const roundedScore = Math.round(totalScore * 10) / 10;
+    const cRank = ranksArr[i]!;
+
+    if (topCount === perTargetLimit) {
+      const last = perTargetLimit - 1;
+      const wScore = topScores[last]!;
+      if (
+        roundedScore < wScore ||
+        (roundedScore === wScore &&
+          (cRank > topRanks[last]! ||
+            (cRank === topRanks[last]! && cPrice >= topPrices[last]!)))
+      ) {
+        continue;
+      }
+    }
+
+    if (!hasDuplicateOracleIds) {
+      const cand = cards[i]!;
+      if (cand.id === targetCardId) continue;
+      if (targetOracleId && cand.oracleId === targetOracleId) continue;
+    }
+
+    topCount = insertTopCandidate(
+      i,
+      roundedScore,
+      cRank,
+      cPrice,
+      perTargetLimit,
+      topCount,
+      topIndices,
+      topScores,
+      topRanks,
+      topPrices,
+    );
+  }
+
+  return topCount;
+}
+
+function scanSpellSwapCandidates(
+  cards: readonly CompactCard[],
+  targetIdx: number,
+  target: CompactCard,
+  sIdx: BudgetSwapIndex,
+  rIdx: RippleIndex,
+  eligibleSpellIndices: Int32Array,
+  eligibleSpellCount: number,
+  cmdRippleScores: Int16Array | null,
+  perTargetLimit: number,
+  topIndices: Int32Array,
+  topScores: Float64Array,
+  topRanks: Int32Array,
+  topPrices: Float64Array,
+): number {
+  const landFlagsArr = sIdx.landFlags;
+  const effectMasksArr = sIdx.effectMasks;
+  const roleMasksArr = sIdx.roleMasks;
+  const primaryTypeMasksArr = sIdx.primaryTypeMasks;
+  const themeMaskLosArr = sIdx.themeMaskLos;
+  const themeMaskHisArr = sIdx.themeMaskHis;
+  const extraThemesByIndex = sIdx.extraThemesByIndex;
+  const cmcsArr = sIdx.cmcs;
+  const pricesArr = sIdx.prices;
+  const ranksArr = sIdx.ranks;
+  const edhrecBonuses = sIdx.edhrecBonuses;
+  const hasDuplicateOracleIds = sIdx.hasDuplicateOracleIds;
+  const enablerMasksArr = rIdx.enablerMasks;
+  const payoffMasksArr = rIdx.payoffMasks;
+  const freeSacFlagsArr = rIdx.freeSacFlags;
+  const kindredGenericFlagsArr = rIdx.kindredGenericFlags;
+
+  const targetLandFlags = landFlagsArr[targetIdx]!;
+  const targetEffMask = effectMasksArr[targetIdx]!;
+  const targetRoleMask = roleMasksArr[targetIdx]!;
+  const targetPTypeMask = primaryTypeMasksArr[targetIdx]!;
+  const targetEnMaskFiltered = enablerMasksArr[targetIdx]! & ~GENERIC_TYPE_RIPPLE_BITS;
+  const targetPayMaskFiltered = payoffMasksArr[targetIdx]! & ~GENERIC_TYPE_RIPPLE_BITS;
+  const targetKindred = kindredGenericFlagsArr[targetIdx]!;
+  const targetFreeSac = freeSacFlagsArr[targetIdx]!;
+  const targetThemeLo = themeMaskLosArr[targetIdx]!;
+  const targetThemeHi = themeMaskHisArr[targetIdx]!;
+  const targetExtraThemes =
+    extraThemesByIndex !== null ? (extraThemesByIndex.get(targetIdx) ?? null) : null;
+  const targetIsArtifactOnlyBounce = (targetLandFlags & LFLAG_ARTIFACT_ONLY_BOUNCE) !== 0;
+  const targetIsInstant = (targetPTypeMask & PTYPE_INSTANT) !== 0;
+  const targetCmc = target.cmc;
+  const targetPrice = target.priceUsd;
+  const targetHasPriceCap = targetPrice !== null;
+  const targetPriceVal = targetPrice ?? 0;
+  const targetCardId = target.id;
+  const targetOracleId = target.oracleId;
+  const seenOracleIds = hasDuplicateOracleIds ? new Set<string>() : null;
+
+  let topCount = 0;
+
+  for (let p = 0; p < eligibleSpellCount; p++) {
+    const i = eligibleSpellIndices[p]!;
+    if (i === targetIdx) continue;
+
+    // Pure-register bitwise pre-check skips ~85-95% of spells without touching card objects
+    const effOverlap = targetEffMask & effectMasksArr[i]!;
+    const roleOverlap = targetRoleMask & roleMasksArr[i]!;
+    const payOverlapMask = targetPayMaskFiltered & payoffMasksArr[i]!;
+    const enOverlapMask = targetEnMaskFiltered & enablerMasksArr[i]!;
+    const thLoOverlap = targetThemeLo & themeMaskLosArr[i]!;
+    const thHiOverlap = targetThemeHi & themeMaskHisArr[i]!;
+
+    if (
+      effOverlap === 0 &&
+      roleOverlap === 0 &&
+      payOverlapMask === 0 &&
+      thLoOverlap === 0 &&
+      thHiOverlap === 0 &&
+      (enOverlapMask === 0 || (enOverlapMask & (enOverlapMask - 1)) === 0) &&
+      targetExtraThemes === null
+    ) {
+      continue;
+    }
+
+    let themeOverlapCount =
+      (thLoOverlap !== 0 ? popcount32(thLoOverlap) : 0) +
+      (thHiOverlap !== 0 ? popcount32(thHiOverlap) : 0);
+
+    if (targetExtraThemes !== null && extraThemesByIndex !== null) {
+      const candExtra = extraThemesByIndex.get(i);
+      if (candExtra !== undefined) {
+        for (let e = 0; e < candExtra.length; e++) {
+          if (targetExtraThemes.includes(candExtra[e]!)) themeOverlapCount++;
+        }
+      }
+      if (
+        effOverlap === 0 &&
+        roleOverlap === 0 &&
+        themeOverlapCount === 0 &&
+        payOverlapMask === 0 &&
+        (enOverlapMask === 0 || (enOverlapMask & (enOverlapMask - 1)) === 0)
+      ) {
+        continue;
+      }
+    }
+
+    const cPrice = pricesArr[i]!;
+    if (targetHasPriceCap && cPrice >= targetPriceVal) continue;
+
+    let score = 0;
+    if (effOverlap !== 0) {
+      const highBits = effOverlap & HIGH_SIGNAL_EFFECT_BITS;
+      const lowBits = effOverlap & ~HIGH_SIGNAL_EFFECT_BITS;
+      if (highBits !== 0) score += popcount32(highBits) * 58;
+      if (lowBits !== 0) score += popcount32(lowBits) * 44;
+      if (
+        (effOverlap & MASS_BOUNCE_BIT) !== 0 &&
+        (landFlagsArr[i]! & LFLAG_ARTIFACT_ONLY_BOUNCE) !== 0 &&
+        !targetIsArtifactOnlyBounce
+      ) {
+        score -= 38;
+      }
+    }
+    if (roleOverlap !== 0) {
+      score += popcount32(roleOverlap) * 28;
+    }
+    if (themeOverlapCount !== 0) {
+      score += themeOverlapCount * 20;
+    }
+    if (enOverlapMask !== 0) {
+      score += popcount32(enOverlapMask) * 12;
+    }
+    if (payOverlapMask !== 0) {
+      score += popcount32(payOverlapMask) * 16;
+    }
+    if (targetFreeSac === 1 && freeSacFlagsArr[i] === 1) {
+      score += 24;
+    }
+    if (targetKindred === 1 && kindredGenericFlagsArr[i] === 1) {
+      score += 32;
+    }
+
+    const cPTypeMask = primaryTypeMasksArr[i]!;
+    if ((targetPTypeMask & cPTypeMask) !== 0) {
+      score += 12;
+    }
+    if (targetIsInstant && (cPTypeMask & PTYPE_INSTANT) !== 0) {
+      score += 8;
+    }
+
+    const cCmc = cmcsArr[i]!;
+    const cmcDiff = Math.abs(cCmc - targetCmc);
+    if (cmcDiff === 0) {
+      score += 10;
+    } else if (cmcDiff === 1) {
+      score += 5;
+    } else if (cmcDiff >= 3 && cCmc > targetCmc) {
+      score -= 12;
+    }
+    if (score < 38) continue;
+
+    const cmdBonus = cmdRippleScores !== null ? cmdRippleScores[i]! : 0;
+    const totalScore = score + cmdBonus + edhrecBonuses[i]!;
+    if (totalScore < 40) continue;
+
+    if (hasDuplicateOracleIds) {
+      const cand = cards[i]!;
+      if (cand.id === targetCardId) continue;
+      if (targetOracleId && cand.oracleId === targetOracleId) continue;
+      if (seenOracleIds !== null && cand.oracleId) {
+        if (seenOracleIds.has(cand.oracleId)) continue;
+        seenOracleIds.add(cand.oracleId);
+      }
+    }
+
+    const roundedScore = Math.round(totalScore * 10) / 10;
+    const cRank = ranksArr[i]!;
+
+    if (topCount === perTargetLimit) {
+      const last = perTargetLimit - 1;
+      const wScore = topScores[last]!;
+      if (
+        roundedScore < wScore ||
+        (roundedScore === wScore &&
+          (cRank > topRanks[last]! ||
+            (cRank === topRanks[last]! && cPrice >= topPrices[last]!)))
+      ) {
+        continue;
+      }
+    }
+
+    if (!hasDuplicateOracleIds) {
+      const cand = cards[i]!;
+      if (cand.id === targetCardId) continue;
+      if (targetOracleId && cand.oracleId === targetOracleId) continue;
+    }
+
+    topCount = insertTopCandidate(
+      i,
+      roundedScore,
+      cRank,
+      cPrice,
+      perTargetLimit,
+      topCount,
+      topIndices,
+      topScores,
+      topRanks,
+      topPrices,
+    );
+  }
+
+  return topCount;
+}
+
 /**
  * Finds cheaper same-job replacement candidates for one or more target cards across the full catalog.
  * Enforces Commander color identity, skips cards already in `excludeCardIds`, and applies optional
@@ -760,44 +1329,72 @@ export function findBudgetSwapsForTargets(
   const allowedCiMask = buildAllowedCiMask(effectiveColorIdentity);
 
   let commanderRippleMatcher: RippleMatcher | null = null;
+  let commanderRippleCtx: ReturnType<typeof resolveRippleSearchContext> | null = null;
   let commanderShortName = '';
   if (commanderCards.length > 0) {
     const cmdProfile = extractRippleProfile(commanderCards);
     if (cmdProfile.hooks.length > 0) {
       commanderRippleMatcher = prepareRippleMatcher(cmdProfile, 'all', null, null);
+      commanderRippleCtx = resolveRippleSearchContext(rIdx, commanderRippleMatcher);
       commanderShortName = commanderCards[0]!.name.split(',')[0] ?? 'Commander';
     }
   }
 
   // Pre-filter eligible affordable, in-identity, non-excluded cards ONCE per batch
-  const eligibleLandIndices: number[] = [];
-  const eligibleSpellIndices: number[] = [];
-  const cmdRippleScores = commanderRippleMatcher !== null ? new Int16Array(cards.length) : null;
+  const len = cards.length;
+  const eligibleLandIndices = sIdx.eligibleLandScratch;
+  const eligibleSpellIndices = sIdx.eligibleSpellScratch;
+  let eligibleLandCount = 0;
+  let eligibleSpellCount = 0;
+  const cmdRippleScores = commanderRippleMatcher !== null ? new Int16Array(len) : null;
 
-  for (let i = 0; i < cards.length; i++) {
-    const cand = cards[i]!;
-    if (cand.priceUsd === null || cand.priceUsd > request.maxSwapPriceUsd) continue;
-    if (excludedIds.has(cand.id)) continue;
-    if (cand.oracleId && excludedOracleIds.has(cand.oracleId)) continue;
-    if (!cardFitsCiMask(cand, allowedCiMask, hasCiConstraint)) continue;
+  const ciMasks = sIdx.ciMasks;
+  const landFlagsArr = sIdx.landFlags;
+  const pricesArr = sIdx.prices;
+  const maxSwapPriceUsd = request.maxSwapPriceUsd;
+  const hasExcludedIds = excludedIds.size > 0;
+  const hasExcludedOracleIds = excludedOracleIds.size > 0;
+  const typeLowersSource = preLowerTypeLines ?? rIdx.typeLowers;
 
-    if (commanderRippleMatcher !== null && cmdRippleScores !== null) {
-      const typeLow = preLowerTypeLines?.[i] ?? rIdx.typeLowers[i] ?? cand.typeLine.toLowerCase();
-      const cmdHit = scoreRippleCard(i, cand, typeLow, rIdx, commanderRippleMatcher, false);
-      if (cmdHit.score > 0) {
-        cmdRippleScores[i] = Math.min(14, Math.round(cmdHit.score * 0.14));
+  for (let i = 0; i < len; i++) {
+    if (hasCiConstraint && (ciMasks[i]! & ~allowedCiMask) !== 0) continue;
+    if (!(pricesArr[i]! <= maxSwapPriceUsd)) continue;
+    if (hasExcludedIds || hasExcludedOracleIds) {
+      const cand = cards[i]!;
+      if (hasExcludedIds && excludedIds.has(cand.id)) continue;
+      if (hasExcludedOracleIds && cand.oracleId && excludedOracleIds.has(cand.oracleId)) continue;
+    }
+
+    if (commanderRippleMatcher !== null && commanderRippleCtx !== null && cmdRippleScores !== null) {
+      const cand = cards[i]!;
+      const typeLow = typeLowersSource[i] ?? cand.typeLine.toLowerCase();
+      const cmdScore = scoreRippleCardScore(
+        i,
+        cand,
+        typeLow,
+        rIdx,
+        commanderRippleMatcher,
+        commanderRippleCtx,
+      );
+      if (cmdScore > 0) {
+        cmdRippleScores[i] = Math.min(14, Math.round(cmdScore * 0.14));
       }
     }
 
-    const candFlags = sIdx.landFlags[i] ?? 0;
+    const candFlags = landFlagsArr[i]!;
     if ((candFlags & LFLAG_PURE_LAND) !== 0) {
       if ((candFlags & LFLAG_BASIC_LAND) === 0) {
-        eligibleLandIndices.push(i);
+        eligibleLandIndices[eligibleLandCount++] = i;
       }
     } else {
-      eligibleSpellIndices.push(i);
+      eligibleSpellIndices[eligibleSpellCount++] = i;
     }
   }
+
+  const topIndices = new Int32Array(perTargetLimit);
+  const topScores = new Float64Array(perTargetLimit);
+  const topRanks = new Int32Array(perTargetLimit);
+  const topPrices = new Float64Array(perTargetLimit);
 
   const results: BudgetSwapTargetResult[] = [];
 
@@ -807,81 +1404,85 @@ export function findBudgetSwapsForTargets(
     const target = cards[targetIdx]!;
     if (isBasicLandCard(target)) continue;
 
-    const ctx = buildTargetContext(
-      target,
-      targetIdx,
-      sIdx,
-      rIdx,
-      allowedCiMask,
-      hasCiConstraint,
-    );
+    const targetIsPureLand = (landFlagsArr[targetIdx]! & LFLAG_PURE_LAND) !== 0;
+    const topCount = targetIsPureLand
+      ? scanLandSwapCandidates(
+          cards,
+          targetIdx,
+          target,
+          sIdx,
+          rIdx,
+          eligibleLandIndices,
+          eligibleLandCount,
+          cmdRippleScores,
+          perTargetLimit,
+          topIndices,
+          topScores,
+          topRanks,
+          topPrices,
+        )
+      : scanSpellSwapCandidates(
+          cards,
+          targetIdx,
+          target,
+          sIdx,
+          rIdx,
+          eligibleSpellIndices,
+          eligibleSpellCount,
+          cmdRippleScores,
+          perTargetLimit,
+          topIndices,
+          topScores,
+          topRanks,
+          topPrices,
+        );
 
-    const candidates: BudgetSwapCandidate[] = [];
-    const seenOracleIds = new Set<string>();
-    const candidatePool = ctx.targetIsPureLand ? eligibleLandIndices : eligibleSpellIndices;
+    // Materialize reasons and BudgetSwapCandidate objects ONLY for the final top-K winners
+    const suggestions: BudgetSwapCandidate[] = [];
+    if (topCount > 0) {
+      const targetPrice = target.priceUsd;
+      const ctx = buildTargetContext(
+        target,
+        targetIdx,
+        sIdx,
+        rIdx,
+        allowedCiMask,
+        hasCiConstraint,
+      );
+      for (let k = 0; k < topCount; k++) {
+        const idx = topIndices[k]!;
+        const cand = cards[idx]!;
+        const hit = targetIsPureLand
+          ? scoreLandSwapCandidate(ctx, cand, idx, sIdx, rIdx)
+          : scoreSpellSwapCandidate(ctx, cand, idx, sIdx, rIdx);
+        if (!hit) continue;
 
-    for (let p = 0; p < candidatePool.length; p++) {
-      const i = candidatePool[p]!;
-      const cand = cards[i]!;
-      if (cand.id === target.id) continue;
-      if (target.oracleId && cand.oracleId === target.oracleId) continue;
-      if (target.priceUsd !== null && cand.priceUsd! >= target.priceUsd) continue;
+        const cmdBonus = cmdRippleScores !== null ? cmdRippleScores[idx]! : 0;
+        const fitsCommanderRipple = cmdBonus > 0;
+        const savingsUsd =
+          targetPrice !== null
+            ? Math.max(0, Math.round((targetPrice - cand.priceUsd!) * 100) / 100)
+            : 0;
+        const uniqueReasons = Array.from(new Set(hit.reasons));
+        const trimmedReasons =
+          fitsCommanderRipple && commanderShortName
+            ? [`Fits ${commanderShortName}`, ...uniqueReasons].slice(0, 4)
+            : uniqueReasons.slice(0, 4);
 
-      const hit = ctx.targetIsPureLand
-        ? scoreLandSwapCandidate(ctx, cand, i, sIdx, rIdx)
-        : scoreSpellSwapCandidate(ctx, cand, i, sIdx, rIdx);
-
-      if (!hit) continue;
-
-      let totalScore = hit.score;
-      const cmdBonus = cmdRippleScores !== null ? cmdRippleScores[i]! : 0;
-      const fitsCommanderRipple = cmdBonus > 0;
-      if (fitsCommanderRipple) {
-        totalScore += cmdBonus;
+        suggestions.push({
+          card: cand,
+          score: topScores[k]!,
+          savingsUsd,
+          confidence: hit.confidence,
+          reasons: trimmedReasons,
+          fitsCommanderRipple,
+        });
       }
-
-      if (cand.edhrecRank !== null) {
-        totalScore += Math.max(-8, 12 - Math.log10(cand.edhrecRank + 1) * 3.5);
-      } else {
-        totalScore -= 10;
-      }
-
-      if (totalScore < 40) continue;
-
-      const roundedScore = Math.round(totalScore * 10) / 10;
-      const savingsUsd =
-        target.priceUsd !== null
-          ? Math.max(0, Math.round((target.priceUsd - cand.priceUsd!) * 100) / 100)
-          : 0;
-      const uniqueReasons = Array.from(new Set(hit.reasons));
-      const trimmedReasons =
-        fitsCommanderRipple && commanderShortName
-          ? [`Fits ${commanderShortName}`, ...uniqueReasons].slice(0, 4)
-          : uniqueReasons.slice(0, 4);
-
-      if (cand.oracleId && seenOracleIds.has(cand.oracleId)) continue;
-      if (cand.oracleId) seenOracleIds.add(cand.oracleId);
-
-      candidates.push({
-        card: cand,
-        score: roundedScore,
-        savingsUsd,
-        confidence: hit.confidence,
-        reasons: trimmedReasons,
-        fitsCommanderRipple,
-      });
     }
-
-    candidates.sort(
-      (a, b) =>
-        b.score - a.score ||
-        (a.card.edhrecRank ?? 99999) - (b.card.edhrecRank ?? 99999) ||
-        (a.card.priceUsd ?? 999) - (b.card.priceUsd ?? 999),
-    );
 
     results.push({
       targetCard: target,
-      suggestions: candidates.slice(0, perTargetLimit),
+      suggestions,
     });
   }
 

@@ -1,4 +1,5 @@
 import {
+  BookMarked,
   ChevronDown,
   ChevronRight,
   Crown,
@@ -27,7 +28,8 @@ import {
   resolveCanonicalThemeInput,
 } from '../search/rippleEngine.js';
 import type { CompactCard, FunctionalRole, ManaColor, PartnerCategory } from '../types/card.js';
-import type { CmcOperator, ColorMatchMode, SearchFilter } from '../types/search.js';
+import { ALL_OWNED_COLLECTION_ID, type CollectionRecord } from '../types/collection.js';
+import type { CmcOperator, CollectionFilterMode, ColorMatchMode, SearchFilter } from '../types/search.js';
 import { ColorIdentityBadges, ManaSymbolBadge } from './ManaSymbol.js';
 
 const EXTRA_KEYWORD_SUGGESTIONS = [
@@ -111,6 +113,7 @@ function ManaFilterButton({
 interface FilterSidebarProps {
   filter: SearchFilter;
   commanders: readonly CompactCard[];
+  collections?: readonly CollectionRecord[];
   mobileOpen: boolean;
   onCloseMobile: () => void;
   onUpdateFilter: (patch: Partial<SearchFilter>) => void;
@@ -121,6 +124,7 @@ interface FilterSidebarProps {
 export function FilterSidebar({
   filter,
   commanders,
+  collections = [],
   mobileOpen,
   onCloseMobile,
   onUpdateFilter,
@@ -839,6 +843,128 @@ export function FilterSidebar({
           </button>
         )}
       </section>
+
+      {/* 7. Collection Filter */}
+      {collections.length > 0 && (
+        <section className="space-y-2 border-t border-slate-800/80 pt-3">
+          <div className="flex items-center justify-between">
+            <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
+              <BookMarked className="h-3.5 w-3.5 text-amber-400" />
+              Collections
+            </h2>
+            {(filter.collectionFilterMode ?? 'off') !== 'off' && (
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateFilter({ collectionFilterMode: 'off', collectionIds: [] })
+                }
+                className="text-[10px] font-medium text-amber-300 hover:text-amber-200"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-3 gap-1 rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
+            {(
+              [
+                { id: 'off', label: 'Any' },
+                { id: 'in', label: 'In Binder' },
+                { id: 'not-in', label: 'Missing' },
+              ] as ReadonlyArray<{ id: CollectionFilterMode; label: string }>
+            ).map((opt) => {
+              const active = (filter.collectionFilterMode ?? 'off') === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    if (opt.id === 'off') {
+                      onUpdateFilter({ collectionFilterMode: 'off', collectionIds: [] });
+                    } else {
+                      const currentIds = filter.collectionIds ?? [];
+                      onUpdateFilter({
+                        collectionFilterMode: opt.id,
+                        collectionIds:
+                          currentIds.length > 0 ? currentIds : [ALL_OWNED_COLLECTION_ID],
+                      });
+                    }
+                  }}
+                  className={`rounded-md py-1 font-semibold transition ${
+                    active
+                      ? 'bg-amber-500/20 text-amber-200'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {(filter.collectionFilterMode ?? 'off') !== 'off' && (
+            <div className="space-y-1 pt-0.5 text-[11px]">
+              <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-slate-800/80 bg-slate-950/60 px-2 py-1 text-slate-200">
+                <span className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={(filter.collectionIds ?? []).includes(ALL_OWNED_COLLECTION_ID)}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        onUpdateFilter({ collectionIds: [ALL_OWNED_COLLECTION_ID] });
+                      } else {
+                        const firstId = collections[0]?.id;
+                        onUpdateFilter({
+                          collectionIds: firstId ? [firstId] : [],
+                          collectionFilterMode: firstId ? filter.collectionFilterMode : 'off',
+                        });
+                      }
+                    }}
+                    className="h-3.5 w-3.5 rounded accent-amber-400"
+                  />
+                  <span className="font-semibold">All Owned</span>
+                </span>
+              </label>
+
+              {collections.map((col) => {
+                const selectedIds = filter.collectionIds ?? [];
+                const checked = selectedIds.includes(col.id);
+                return (
+                  <label
+                    key={col.id}
+                    className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 text-slate-300 hover:bg-slate-800/40"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          const withoutAll = selectedIds.filter(
+                            (id) => id !== ALL_OWNED_COLLECTION_ID,
+                          );
+                          const next = e.target.checked
+                            ? [...withoutAll, col.id]
+                            : withoutAll.filter((id) => id !== col.id);
+                          onUpdateFilter({
+                            collectionIds: next,
+                            collectionFilterMode:
+                              next.length === 0 ? 'off' : filter.collectionFilterMode,
+                          });
+                        }}
+                        className="h-3.5 w-3.5 rounded accent-amber-400"
+                      />
+                      <span className="truncate">{col.name}</span>
+                    </span>
+                    <span className="shrink-0 font-mono text-[10px] text-slate-500">
+                      {col.totalCards}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Reset All */}
       <div className="mt-auto border-t border-slate-800/80 pt-3">

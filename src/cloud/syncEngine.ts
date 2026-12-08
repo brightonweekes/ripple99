@@ -7,6 +7,17 @@ import {
   listCardLists,
 } from '../db/cardListDb.js';
 import {
+  clearCloudCollectionsForOwner,
+  isUntouchedDefaultCollection,
+  listCollections,
+} from '../db/collectionDb.js';
+import {
+  getCollectionSyncMetaKey,
+  pullChunkedCollections,
+  pushChunkedCollections,
+  resolveCollectionConflict,
+} from './collectionSync.js';
+import {
   clearCloudDecksForOwner,
   collectCardIdsFromRecords,
   convertCardIdMapToOracleIds,
@@ -464,8 +475,13 @@ export async function mergeGuestRecordsForUser(
   let mergedDeckCount = 0;
   let mergedCardListCount = 0;
 
-  await db.transaction('rw', db.decks, db.cardlists, async () => {
-    const allDecks = await db.decks.toArray();
+  await db.transaction('rw', db.decks, db.cardlists, db.collections, async () => {
+    const [allDecks, allLists, allCollections] = await Promise.all([
+      db.decks.toArray(),
+      db.cardlists.toArray(),
+      db.collections.toArray(),
+    ]);
+
     const decksToUpdate: SavedDeckRecord[] = [];
     for (const deck of allDecks) {
       if (deck.ownerUid || isUntouchedStarterDeck(deck)) continue;
@@ -477,12 +493,7 @@ export async function mergeGuestRecordsForUser(
         revision: deck.revision ?? 0,
       });
     }
-    if (decksToUpdate.length > 0) {
-      await db.decks.bulkPut(decksToUpdate);
-      mergedDeckCount = decksToUpdate.length;
-    }
 
-    const allLists = await db.cardlists.toArray();
     const listsToUpdate: CardListRecord[] = [];
     for (const list of allLists) {
       if (list.ownerUid) continue;
@@ -494,9 +505,32 @@ export async function mergeGuestRecordsForUser(
         revision: list.revision ?? 0,
       });
     }
+
+    const colsToUpdate = allCollections
+      .filter((col) => !col.ownerUid && !isUntouchedDefaultCollection(col))
+      .map((col) => ({
+        ...col,
+        ownerUid: uid,
+        ownerHandle: normalizedHandle,
+        syncStatus: 'pending' as const,
+        revision: col.revision ?? 0,
+      }));
+
+    const writes: Promise<unknown>[] = [];
+    if (decksToUpdate.length > 0) {
+      writes.push(db.decks.bulkPut(decksToUpdate));
+      mergedDeckCount = decksToUpdate.length;
+    }
     if (listsToUpdate.length > 0) {
-      await db.cardlists.bulkPut(listsToUpdate);
-      mergedCardListCount = listsToUpdate.length;
+      writes.push(db.cardlists.bulkPut(listsToUpdate));
+      mergedCardListCount += listsToUpdate.length;
+    }
+    if (colsToUpdate.length > 0) {
+      writes.push(db.collections.bulkPut(colsToUpdate));
+      mergedCardListCount += colsToUpdate.length;
+    }
+    if (writes.length > 0) {
+      await Promise.all(writes);
     }
   });
 
@@ -512,10 +546,19 @@ export async function buildAccountExportBundle(
   db: MtgCardDatabase = cardDb,
 ): Promise<AccountExportBundle> {
   const activeUid = profile?.uid ?? null;
-  const [decks, cardlists] = await Promise.all([
+  const [decks, cardlists, collections] = await Promise.all([
     listSavedDeckRecords(db, { includeDeleted: false, activeUid }),
     listCardLists(db, { includeDeleted: false, activeUid }),
+    listCollections(db, { includeDeleted: false, activeUid }),
   ]);
+
+  const collectionIds = collections.map((c) => c.id);
+  const collectionItems =
+    collectionIds.length > 0
+      ? (await db.collectionItems.where('collectionId').anyOf(collectionIds).toArray()).filter(
+          (item) => !item.deletedAt && item.quantity > 0,
+        )
+      : [];
 
   return {
     exportedAt: new Date().toISOString(),
@@ -523,6 +566,7 @@ export async function buildAccountExportBundle(
     profile,
     decks,
     cardlists,
+    ...(collections.length > 0 ? { collections, collectionItems } : {}),
   };
 }
 
@@ -539,10 +583,12 @@ export async function cleanupOnSignOut(
   if (!uid) return;
   await setSyncMeta(getDeckSyncMetaKey(uid), null, db);
   await setSyncMeta(getCardListSyncMetaKey(uid), null, db);
+  await setSyncMeta(getCollectionSyncMetaKey(uid), null, db);
   clearPendingHandleFromStorage(uid);
   if (removeCachedCloudCopies) {
     await clearCloudDecksForOwner(uid, db);
     await clearCloudCardListsForOwner(uid, db);
+    await clearCloudCollectionsForOwner(uid, db);
     clearActiveDraftFromStorageForOwner(uid);
   }
 }
@@ -1019,14 +1065,17 @@ export class CloudSyncEngine {
       return createEmptySyncResult();
     }
 
-    const deckResult = await this.pullEntityUpdates(this.deckAdapter, uid, handle);
-    const listResult = await this.pullEntityUpdates(this.cardListAdapter, uid, handle);
+    const [deckResult, listResult, colResult] = await Promise.all([
+      this.pullEntityUpdates(this.deckAdapter, uid, handle),
+      this.pullEntityUpdates(this.cardListAdapter, uid, handle),
+      pullChunkedCollections(this.provider, this.db, uid, handle),
+    ]);
 
     return {
       pushedCount: 0,
-      pulledCount: deckResult.pulledCount + listResult.pulledCount,
-      conflicts: [...deckResult.conflicts, ...listResult.conflicts],
-      errors: [...deckResult.errors, ...listResult.errors],
+      pulledCount: deckResult.pulledCount + listResult.pulledCount + colResult.pulledCount,
+      conflicts: [...deckResult.conflicts, ...listResult.conflicts, ...colResult.conflicts],
+      errors: [...deckResult.errors, ...listResult.errors, ...colResult.errors],
     };
   }
 
@@ -1035,14 +1084,17 @@ export class CloudSyncEngine {
       return createEmptySyncResult();
     }
 
-    const deckResult = await this.pushEntityQueue(this.deckAdapter, uid, handle);
-    const listResult = await this.pushEntityQueue(this.cardListAdapter, uid, handle);
+    const [deckResult, listResult, colResult] = await Promise.all([
+      this.pushEntityQueue(this.deckAdapter, uid, handle),
+      this.pushEntityQueue(this.cardListAdapter, uid, handle),
+      pushChunkedCollections(this.provider, this.db, uid, handle),
+    ]);
 
     return {
-      pushedCount: deckResult.pushedCount + listResult.pushedCount,
+      pushedCount: deckResult.pushedCount + listResult.pushedCount + colResult.pushedCount,
       pulledCount: 0,
-      conflicts: [...deckResult.conflicts, ...listResult.conflicts],
-      errors: [...deckResult.errors, ...listResult.errors],
+      conflicts: [...deckResult.conflicts, ...listResult.conflicts, ...colResult.conflicts],
+      errors: [...deckResult.errors, ...listResult.errors, ...colResult.errors],
     };
   }
 
@@ -1089,6 +1141,9 @@ export class CloudSyncEngine {
   ): Promise<SyncRunResult> {
     if (conflict.kind === 'deck') {
       return this.resolveEntityConflict(this.deckAdapter, conflict, resolution, uid, handle);
+    }
+    if (conflict.kind === 'collection') {
+      return resolveCollectionConflict(this.provider, this.db, conflict, resolution, uid, handle);
     }
     return this.resolveEntityConflict(this.cardListAdapter, conflict, resolution, uid, handle);
   }

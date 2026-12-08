@@ -60,6 +60,15 @@ import type {
   PushResult,
   UserProfile,
 } from '../types/cloud.js';
+import {
+  DEFAULT_COLLECTION_BUCKET_COUNT,
+  VALID_COLLECTION_KINDS,
+  type CloudCollectionChunkRecord,
+  type CloudCollectionRecord,
+  type CollectionKind,
+  type CompactCloudCollectionItem,
+  type FriendCollectionSummary,
+} from '../types/collection.js';
 import { getFirebaseAuth, getFirebaseDb, isFirebaseConfigured } from './firebaseConfig.js';
 import {
   clearPendingHandleFromStorage,
@@ -75,6 +84,8 @@ import {
   makeFriendPairId,
   normalizeHandle,
   sanitizeCardListPayloadForCloud,
+  sanitizeCollectionChunkForCloud,
+  sanitizeCollectionHeaderForCloud,
   sanitizeDeckPayloadForCloud,
   validateEmail,
   validateHandle,
@@ -103,6 +114,8 @@ const VALID_LIST_TYPES = new Set<CardListType>([
   'trade',
   'synergy-package',
 ]);
+const VALID_COLLECTION_KIND_SET = new Set<CollectionKind>(VALID_COLLECTION_KINDS);
+const MAX_FRIEND_CATALOG_COLLECTIONS = 100;
 
 /**
  * Error subclass preserving structured `HumanizedCloudError` metadata alongside a user-friendly message.
@@ -655,6 +668,157 @@ function rebuildFriendCatalogDecks(
     .slice(0, MAX_FRIEND_CATALOG_DECKS);
 }
 
+function mapDocToCloudCollection(id: string, data: DocumentData): CloudCollectionRecord {
+  const now = new Date().toISOString();
+  const visibility: DeckVisibility =
+    typeof data.visibility === 'string' && VALID_VISIBILITIES.has(data.visibility as DeckVisibility)
+      ? (data.visibility as DeckVisibility)
+      : 'private';
+  const kind: CollectionKind =
+    typeof data.kind === 'string' && VALID_COLLECTION_KIND_SET.has(data.kind as CollectionKind)
+      ? (data.kind as CollectionKind)
+      : 'collection';
+
+  return {
+    id: typeof data.id === 'string' ? data.id : id,
+    ownerUid: typeof data.ownerUid === 'string' ? data.ownerUid : '',
+    ownerHandle: typeof data.ownerHandle === 'string' ? data.ownerHandle : '',
+    name: typeof data.name === 'string' && data.name ? data.name : 'My Collection',
+    ...(typeof data.description === 'string' ? { description: data.description } : {}),
+    kind,
+    countsAsOwned: typeof data.countsAsOwned === 'boolean' ? data.countsAsOwned : kind !== 'wishlist',
+    bucketCount:
+      typeof data.bucketCount === 'number' && Number.isFinite(data.bucketCount)
+        ? Math.floor(data.bucketCount)
+        : DEFAULT_COLLECTION_BUCKET_COUNT,
+    totalCards:
+      typeof data.totalCards === 'number' && Number.isFinite(data.totalCards)
+        ? Math.max(0, Math.floor(data.totalCards))
+        : 0,
+    uniqueItems:
+      typeof data.uniqueItems === 'number' && Number.isFinite(data.uniqueItems)
+        ? Math.max(0, Math.floor(data.uniqueItems))
+        : 0,
+    estimatedUsd:
+      typeof data.estimatedUsd === 'number' && Number.isFinite(data.estimatedUsd) && data.estimatedUsd >= 0
+        ? Math.round(data.estimatedUsd * 100) / 100
+        : 0,
+    visibility,
+    sharedWithUids: sanitizeStringArray(data.sharedWithUids, MAX_SHARED_WITH_UIDS),
+    revision:
+      typeof data.revision === 'number' && Number.isFinite(data.revision) && data.revision >= 1
+        ? Math.floor(data.revision)
+        : 1,
+    createdAt: ensureTimestampString(data.createdAt, now),
+    updatedAt: ensureTimestampString(data.updatedAt, now),
+    deletedAt: typeof data.deletedAt === 'string' ? data.deletedAt : null,
+  };
+}
+
+function mapDocToCloudCollectionChunk(
+  collectionId: string,
+  bucketId: string,
+  data: DocumentData,
+): CloudCollectionChunkRecord {
+  const now = new Date().toISOString();
+  const parsedBucket =
+    typeof data.bucket === 'number' && Number.isFinite(data.bucket)
+      ? Math.max(0, Math.floor(data.bucket))
+      : Math.max(0, Number.parseInt(bucketId, 10) || 0);
+  const rawEntries =
+    data.entries && typeof data.entries === 'object'
+      ? (data.entries as Record<string, CompactCloudCollectionItem>)
+      : {};
+  return {
+    collectionId: typeof data.collectionId === 'string' ? data.collectionId : collectionId,
+    bucket: parsedBucket,
+    ownerUid: typeof data.ownerUid === 'string' ? data.ownerUid : '',
+    entries: rawEntries,
+    revision:
+      typeof data.revision === 'number' && Number.isFinite(data.revision) && data.revision >= 1
+        ? Math.floor(data.revision)
+        : 1,
+    updatedAt: ensureTimestampString(data.updatedAt, now),
+  };
+}
+
+function mapFriendCollectionSummary(raw: unknown): FriendCollectionSummary | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const item = raw as Record<string, unknown>;
+  if (typeof item.id !== 'string' || !item.id || typeof item.ownerUid !== 'string') return null;
+  const visibility: DeckVisibility =
+    typeof item.visibility === 'string' && VALID_VISIBILITIES.has(item.visibility as DeckVisibility)
+      ? (item.visibility as DeckVisibility)
+      : 'friends';
+  const kind: CollectionKind =
+    typeof item.kind === 'string' && VALID_COLLECTION_KIND_SET.has(item.kind as CollectionKind)
+      ? (item.kind as CollectionKind)
+      : 'collection';
+
+  return stripUndefinedDeep({
+    id: item.id,
+    ownerUid: item.ownerUid,
+    ownerHandle: typeof item.ownerHandle === 'string' ? item.ownerHandle : '',
+    name: typeof item.name === 'string' && item.name ? item.name : 'Collection',
+    ...(typeof item.description === 'string' && item.description
+      ? { description: item.description }
+      : {}),
+    kind,
+    totalCards:
+      typeof item.totalCards === 'number' && Number.isFinite(item.totalCards)
+        ? Math.max(0, Math.floor(item.totalCards))
+        : 0,
+    uniqueItems:
+      typeof item.uniqueItems === 'number' && Number.isFinite(item.uniqueItems)
+        ? Math.max(0, Math.floor(item.uniqueItems))
+        : 0,
+    estimatedUsd:
+      typeof item.estimatedUsd === 'number' && Number.isFinite(item.estimatedUsd)
+        ? Math.round(item.estimatedUsd * 100) / 100
+        : 0,
+    visibility,
+    updatedAt: ensureTimestampString(item.updatedAt, new Date().toISOString()),
+  });
+}
+
+function buildFriendCollectionSummary(col: CloudCollectionRecord): FriendCollectionSummary {
+  return stripUndefinedDeep({
+    id: col.id,
+    ownerUid: col.ownerUid,
+    ownerHandle: col.ownerHandle,
+    name: col.name,
+    ...(col.description ? { description: clampTextForRules(col.description, 280, 1000) } : {}),
+    kind: col.kind,
+    totalCards: col.totalCards,
+    uniqueItems: col.uniqueItems,
+    estimatedUsd: col.estimatedUsd,
+    visibility: col.visibility,
+    updatedAt: col.updatedAt,
+  });
+}
+
+function rebuildFriendCatalogCollections(
+  existingCatalogData: DocumentData | undefined,
+  nextCol: CloudCollectionRecord,
+): FriendCollectionSummary[] {
+  const existingRaw = Array.isArray(existingCatalogData?.collections)
+    ? existingCatalogData.collections
+    : [];
+  const filtered = existingRaw
+    .map(mapFriendCollectionSummary)
+    .filter((entry): entry is FriendCollectionSummary => entry !== null && entry.id !== nextCol.id);
+
+  const isCatalogVisible =
+    !nextCol.deletedAt && (nextCol.visibility === 'friends' || nextCol.visibility === 'public');
+  if (isCatalogVisible) {
+    filtered.push(buildFriendCollectionSummary(nextCol));
+  }
+
+  return filtered
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, MAX_FRIEND_CATALOG_COLLECTIONS);
+}
+
 /**
  * Firebase Auth + Cloud Firestore implementation of `CloudProvider`, aligned strictly
  * with `firestore.rules` and `firestore.indexes.json`.
@@ -989,7 +1153,7 @@ export class FirebaseCloudProvider implements CloudProvider {
   }
 
   private async pullOwnedCollectionSince<T>(
-    collectionName: 'decks' | 'cardlists',
+    collectionName: 'decks' | 'cardlists' | 'collections',
     uid: string,
     sinceIso: string | null,
     mapper: (id: string, data: DocumentData) => T,
@@ -1083,6 +1247,11 @@ export class FirebaseCloudProvider implements CloudProvider {
           nextDeck,
         );
 
+        const existingCatalogCollections =
+          catalogSnap.exists() && Array.isArray(catalogSnap.data()?.collections)
+            ? catalogSnap.data()!.collections
+            : undefined;
+
         tx.set(deckRef, stripUndefinedDeep(nextDeck));
         tx.set(
           catalogRef,
@@ -1091,6 +1260,9 @@ export class FirebaseCloudProvider implements CloudProvider {
             ownerHandle: nextDeck.ownerHandle,
             updatedAt: meta.nowIso,
             decks: catalogDecks,
+            ...(existingCatalogCollections !== undefined
+              ? { collections: existingCatalogCollections }
+              : {}),
           }),
         );
 
@@ -1349,6 +1521,213 @@ export class FirebaseCloudProvider implements CloudProvider {
     }
   }
 
+  async getFriendCollections(friendUid: string): Promise<FriendCollectionSummary[]> {
+    if (!this.isConfigured() || !friendUid) return [];
+    const db = this.deps.getDb();
+    if (!db) return [];
+
+    try {
+      const snap = await this.deps.firestoreOps.getDoc(
+        this.deps.firestoreOps.doc(db, 'friendCatalogs', friendUid),
+      );
+      if (!snap.exists()) return [];
+      const data = snap.data() ?? {};
+      if (!Array.isArray(data.collections)) return [];
+      return data.collections
+        .map(mapFriendCollectionSummary)
+        .filter((entry): entry is FriendCollectionSummary => entry !== null);
+    } catch (err) {
+      throw toCloudError(err);
+    }
+  }
+
+  async pullCollectionsSince(
+    uid: string,
+    sinceIso: string | null,
+  ): Promise<CloudCollectionRecord[]> {
+    return this.pullOwnedCollectionSince('collections', uid, sinceIso, mapDocToCloudCollection);
+  }
+
+  async pushCollectionHeader(
+    collection: CloudCollectionRecord,
+    expectedRevision: number,
+  ): Promise<PushResult<CloudCollectionRecord>> {
+    const db = this.requireDb();
+    const meta = preparePushMetadata(collection, expectedRevision, 'collection');
+    const sanitized = sanitizeCollectionHeaderForCloud({
+      ...collection,
+      id: meta.cleanId,
+      ownerUid: meta.cleanOwnerUid,
+      ownerHandle: meta.ownerHandle,
+      revision: meta.nextRevision,
+      createdAt: meta.createdAt,
+      updatedAt: meta.updatedAt,
+      deletedAt: meta.deletedAt,
+    });
+
+    const payloadBase: CloudCollectionRecord = stripUndefinedDeep({
+      ...sanitized,
+      id: meta.cleanId,
+      ownerUid: meta.cleanOwnerUid,
+      ownerHandle: meta.ownerHandle,
+      name: clampTextForRules(sanitized.name, 120, 480) || 'My Collection',
+      ...(typeof sanitized.description === 'string'
+        ? { description: clampTextForRules(sanitized.description, 2000, 8000) }
+        : {}),
+      sharedWithUids: sanitizeStringArray(sanitized.sharedWithUids, MAX_SHARED_WITH_UIDS),
+      revision: meta.nextRevision,
+      createdAt: meta.createdAt,
+      updatedAt: meta.updatedAt,
+      deletedAt: meta.deletedAt,
+    });
+
+    try {
+      return await this.deps.firestoreOps.runTransaction(db, async (tx) => {
+        const colRef = this.deps.firestoreOps.doc(db, 'collections', meta.cleanId);
+        const catalogRef = this.deps.firestoreOps.doc(db, 'friendCatalogs', meta.cleanOwnerUid);
+
+        const [colSnap, catalogSnap] = await Promise.all([tx.get(colRef), tx.get(catalogRef)]);
+        if (colSnap.exists()) {
+          const serverRecord = mapDocToCloudCollection(colSnap.id, colSnap.data() ?? {});
+          if (meta.cleanExpected === 0 || serverRecord.revision !== meta.cleanExpected) {
+            return { status: 'conflict', serverRecord } as const;
+          }
+        }
+
+        const nextCol: CloudCollectionRecord = {
+          ...payloadBase,
+          createdAt: colSnap.exists()
+            ? ensureTimestampString(colSnap.data()?.createdAt, meta.createdAt)
+            : meta.createdAt,
+        };
+
+        const existingDecks =
+          catalogSnap.exists() && Array.isArray(catalogSnap.data()?.decks)
+            ? catalogSnap.data()!.decks
+            : [];
+        const catalogCollections = rebuildFriendCatalogCollections(
+          catalogSnap.exists() ? catalogSnap.data() : undefined,
+          nextCol,
+        );
+
+        tx.set(colRef, stripUndefinedDeep(nextCol));
+        tx.set(
+          catalogRef,
+          stripUndefinedDeep({
+            ownerUid: nextCol.ownerUid,
+            ownerHandle: nextCol.ownerHandle,
+            updatedAt: meta.nowIso,
+            decks: existingDecks,
+            collections: catalogCollections,
+          }),
+        );
+
+        return { status: 'synced', record: nextCol } as const;
+      });
+    } catch (err) {
+      throw toCloudError(err);
+    }
+  }
+
+  async pullCollectionChunksSince(
+    collectionId: string,
+    sinceIso: string | null,
+  ): Promise<CloudCollectionChunkRecord[]> {
+    if (!this.isConfigured() || !collectionId || collectionId.includes('/')) return [];
+    const db = this.deps.getDb();
+    if (!db) return [];
+
+    try {
+      const chunksCol = this.deps.firestoreOps.collection(db, 'collections', collectionId, 'chunks');
+      const q = sinceIso
+        ? this.deps.firestoreOps.query(
+            chunksCol,
+            this.deps.firestoreOps.where('updatedAt', '>', sinceIso),
+            this.deps.firestoreOps.orderBy('updatedAt', 'desc'),
+          )
+        : this.deps.firestoreOps.query(chunksCol);
+      const snap = await this.deps.firestoreOps.getDocs(q);
+      return snap.docs.map((docSnap) =>
+        mapDocToCloudCollectionChunk(collectionId, docSnap.id, docSnap.data() ?? {}),
+      );
+    } catch (err) {
+      throw toCloudError(err);
+    }
+  }
+
+  async pushCollectionChunk(
+    chunk: CloudCollectionChunkRecord,
+    expectedRevision: number,
+  ): Promise<PushResult<CloudCollectionChunkRecord>> {
+    const db = this.requireDb();
+    const cleanCollectionId = chunk.collectionId.trim();
+    if (!cleanCollectionId || cleanCollectionId.includes('/')) {
+      throw new Error('Invalid collection ID for chunk push.');
+    }
+    const cleanExpected = Math.max(0, Math.floor(expectedRevision));
+    const nowIso = new Date().toISOString();
+    const sanitized = sanitizeCollectionChunkForCloud({
+      ...chunk,
+      collectionId: cleanCollectionId,
+      revision: cleanExpected + 1,
+      updatedAt: nowIso,
+    });
+    const bucketId = String(sanitized.bucket);
+
+    try {
+      return await this.deps.firestoreOps.runTransaction(db, async (tx) => {
+        const chunkRef = this.deps.firestoreOps.doc(
+          db,
+          'collections',
+          cleanCollectionId,
+          'chunks',
+          bucketId,
+        );
+        const snap = await tx.get(chunkRef);
+        if (snap.exists()) {
+          const serverRecord = mapDocToCloudCollectionChunk(
+            cleanCollectionId,
+            snap.id,
+            snap.data() ?? {},
+          );
+          if (cleanExpected === 0 || serverRecord.revision !== cleanExpected) {
+            return { status: 'conflict', serverRecord } as const;
+          }
+        }
+
+        tx.set(chunkRef, stripUndefinedDeep(sanitized));
+        return { status: 'synced', record: sanitized } as const;
+      });
+    } catch (err) {
+      throw toCloudError(err);
+    }
+  }
+
+  async getSharedCollectionById(
+    collectionId: string,
+  ): Promise<{ collection: CloudCollectionRecord; chunks: CloudCollectionChunkRecord[] } | null> {
+    if (!this.isConfigured()) return null;
+    const cleanId = typeof collectionId === 'string' ? collectionId.trim() : '';
+    if (!cleanId || cleanId.includes('/')) return null;
+
+    const db = this.deps.getDb();
+    if (!db) return null;
+
+    try {
+      const colSnap = await this.deps.firestoreOps.getDoc(
+        this.deps.firestoreOps.doc(db, 'collections', cleanId),
+      );
+      if (!colSnap.exists()) return null;
+      const collection = mapDocToCloudCollection(colSnap.id, colSnap.data() ?? {});
+      if (collection.deletedAt) return null;
+
+      const chunks = await this.pullCollectionChunksSince(cleanId, null);
+      return { collection, chunks };
+    } catch (err) {
+      throw toCloudError(err);
+    }
+  }
+
   private async commitBatchDeletes(
     db: Firestore,
     refs: readonly DocumentReference<DocumentData>[],
@@ -1422,7 +1801,7 @@ export class FirebaseCloudProvider implements CloudProvider {
             ? (profileSnap.data()!.handleLower as string)
             : null;
 
-        const [decksSnap, cardListsSnap, friendshipsSnap] = await Promise.all([
+        const [decksSnap, cardListsSnap, collectionsSnap, friendshipsSnap] = await Promise.all([
           this.deps.firestoreOps.getDocs(
             this.deps.firestoreOps.query(
               this.deps.firestoreOps.collection(db, 'decks'),
@@ -1437,6 +1816,12 @@ export class FirebaseCloudProvider implements CloudProvider {
           ),
           this.deps.firestoreOps.getDocs(
             this.deps.firestoreOps.query(
+              this.deps.firestoreOps.collection(db, 'collections'),
+              this.deps.firestoreOps.where('ownerUid', '==', uid),
+            ),
+          ),
+          this.deps.firestoreOps.getDocs(
+            this.deps.firestoreOps.query(
               this.deps.firestoreOps.collection(db, 'friendships'),
               this.deps.firestoreOps.where('users', 'array-contains', uid),
             ),
@@ -1446,6 +1831,17 @@ export class FirebaseCloudProvider implements CloudProvider {
         const refsToDelete: DocumentReference<DocumentData>[] = [];
         for (const docSnap of decksSnap.docs) refsToDelete.push(docSnap.ref);
         for (const docSnap of cardListsSnap.docs) refsToDelete.push(docSnap.ref);
+        for (const colDocSnap of collectionsSnap.docs) {
+          const chunksSnap = await this.deps.firestoreOps.getDocs(
+            this.deps.firestoreOps.query(
+              this.deps.firestoreOps.collection(db, 'collections', colDocSnap.id, 'chunks'),
+            ),
+          );
+          for (const chunkSnap of chunksSnap.docs) {
+            refsToDelete.push(chunkSnap.ref);
+          }
+          refsToDelete.push(colDocSnap.ref);
+        }
         for (const docSnap of friendshipsSnap.docs) refsToDelete.push(docSnap.ref);
 
         if (handleLower) {

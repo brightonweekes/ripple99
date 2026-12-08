@@ -9,6 +9,11 @@ import type {
   FriendshipRecord,
   UserProfile,
 } from '../types/cloud.js';
+import type {
+  CloudCollectionChunkRecord,
+  CloudCollectionRecord,
+  FriendCollectionSummary,
+} from '../types/collection.js';
 
 export interface UseFriendsReturn {
   friendships: FriendshipRecord[];
@@ -16,6 +21,7 @@ export interface UseFriendsReturn {
   outgoingRequests: FriendshipRecord[];
   acceptedFriends: FriendshipRecord[];
   friendDecksByUid: Record<string, FriendDeckSummary[]>;
+  friendCollectionsByUid: Record<string, FriendCollectionSummary[]>;
   loading: boolean;
   busyPairId: string | null;
   error: string | null;
@@ -26,6 +32,9 @@ export interface UseFriendsReturn {
   removeFriendship: (pairId: string) => Promise<void>;
   loadFriendDecks: (friendUid: string) => Promise<void>;
   loadSharedDeck: (deckId: string) => Promise<CloudDeckRecord | null>;
+  loadSharedCollection: (
+    collectionId: string,
+  ) => Promise<{ collection: CloudCollectionRecord; chunks: CloudCollectionChunkRecord[] } | null>;
 }
 
 /**
@@ -39,6 +48,9 @@ export function useFriends(
 ): UseFriendsReturn {
   const [friendships, setFriendships] = useState<FriendshipRecord[]>([]);
   const [friendDecksByUid, setFriendDecksByUid] = useState<Record<string, FriendDeckSummary[]>>({});
+  const [friendCollectionsByUid, setFriendCollectionsByUid] = useState<
+    Record<string, FriendCollectionSummary[]>
+  >({});
   const [loading, setLoading] = useState<boolean>(false);
   const [busyPairId, setBusyPairId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -88,6 +100,7 @@ export function useFriends(
     if (!uid || !isVerifiedUser) {
       setFriendships([]);
       setFriendDecksByUid({});
+      setFriendCollectionsByUid({});
       setLoading(false);
       return;
     }
@@ -209,6 +222,12 @@ export function useFriends(
               delete next[removedFriendUid];
               return next;
             });
+            setFriendCollectionsByUid((prev) => {
+              if (!(removedFriendUid in prev)) return prev;
+              const next = { ...prev };
+              delete next[removedFriendUid];
+              return next;
+            });
           }
         }
       } catch (err) {
@@ -236,11 +255,20 @@ export function useFriends(
       setError(null);
       setBusyPairId(friendUid);
       try {
-        const decks = await provider.getFriendDecks(friendUid);
+        const [decks, collections] = await Promise.all([
+          provider.getFriendDecks(friendUid),
+          provider.getFriendCollections
+            ? provider.getFriendCollections(friendUid)
+            : Promise.resolve([]),
+        ]);
         if (mountedRef.current) {
           setFriendDecksByUid((prev) => ({
             ...prev,
             [friendUid]: decks,
+          }));
+          setFriendCollectionsByUid((prev) => ({
+            ...prev,
+            [friendUid]: collections,
           }));
         }
       } catch (err) {
@@ -275,12 +303,33 @@ export function useFriends(
     [provider],
   );
 
+  const loadSharedCollection = useCallback(
+    async (
+      collectionId: string,
+    ): Promise<{ collection: CloudCollectionRecord; chunks: CloudCollectionChunkRecord[] } | null> => {
+      if (!provider.isConfigured() || !provider.getSharedCollectionById) {
+        return null;
+      }
+      setError(null);
+      try {
+        return await provider.getSharedCollectionById(collectionId);
+      } catch (err) {
+        if (mountedRef.current) {
+          setError(humanizeCloudError(err).message);
+        }
+        throw err;
+      }
+    },
+    [provider],
+  );
+
   return {
     friendships,
     incomingRequests,
     outgoingRequests,
     acceptedFriends,
     friendDecksByUid,
+    friendCollectionsByUid,
     loading,
     busyPairId,
     error,
@@ -291,5 +340,6 @@ export function useFriends(
     removeFriendship,
     loadFriendDecks,
     loadSharedDeck,
+    loadSharedCollection,
   };
 }

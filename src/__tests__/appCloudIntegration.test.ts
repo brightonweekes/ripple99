@@ -277,7 +277,7 @@ describe('App Cloud Sync Integration', () => {
   }
 
   async function flushAsyncWork(): Promise<void> {
-    for (let i = 0; i < 20; i += 1) {
+    for (let i = 0; i < 40; i += 1) {
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
   }
