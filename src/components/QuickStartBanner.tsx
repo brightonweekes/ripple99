@@ -1,4 +1,4 @@
-import { ClipboardCheck, Sparkles, X } from 'lucide-react';
+import { Sparkles, X } from 'lucide-react';
 import { useState } from 'react';
 import type { CompactCard, ManaColor } from '../types/card.js';
 import type { WorkspaceTab } from '../types/deck.js';
@@ -80,20 +80,18 @@ export interface QuickStartBannerProps {
     ids?: string[];
     names?: string[];
   }) => Promise<{ byId: Record<string, CompactCard>; byName: Record<string, CompactCard> }>;
-  onOpenAudit: () => void;
   onSelectSampleCommander: (commander: CompactCard) => void;
 }
 
 /**
  * Sleek cold-start strip displayed only in Catalog search until dismissed.
- * Surfaces the Instant 99 Audit entry point and 3 one-click sample Commanders resolved dynamically.
+ * Surfaces 3 one-click sample Commanders resolved dynamically.
  */
 export function QuickStartBanner({
   activeTab,
   totalCatalogCards = 32643,
   initialDismissed,
   resolveCards,
-  onOpenAudit,
   onSelectSampleCommander,
 }: QuickStartBannerProps) {
   const [dismissed, setDismissed] = useState<boolean>(() =>
@@ -151,15 +149,6 @@ export function QuickStartBanner({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <button
-            type="button"
-            onClick={onOpenAudit}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-1.5 font-bold text-slate-950 transition hover:bg-amber-400"
-          >
-            <ClipboardCheck className="h-3.5 w-3.5" />
-            Instant 99 Audit
-          </button>
-
           <span className="hidden text-[11px] font-medium text-slate-400 xl:inline">
             Try Commander:
           </span>

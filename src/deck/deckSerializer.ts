@@ -1,3 +1,5 @@
+import { generateDeckId } from '../db/deckDb.js';
+import type { CompactCard } from '../types/card.js';
 import type { DeckCardEntry, DeckDraft } from '../types/deck.js';
 
 export type DeckSection = 'commander' | 'mainboard' | 'sideboard';
@@ -11,6 +13,19 @@ export interface ParsedDeckLine {
 export interface ParsedDeckList {
   name?: string;
   lines: ParsedDeckLine[];
+}
+
+export interface ResolveCardsFn {
+  (req: {
+    ids?: string[];
+    names?: string[];
+  }): Promise<{ byId: Record<string, CompactCard>; byName: Record<string, CompactCard> }>;
+}
+
+export interface ResolvedDeckTextResult {
+  draft: DeckDraft;
+  importedCount: number;
+  missingNames: string[];
 }
 
 const RE_SECTION_HEADER =
@@ -142,4 +157,68 @@ export function exportDeckToText(deck: DeckDraft, includeSideboard = true): stri
   }
 
   return sections.join('\n');
+}
+
+/**
+ * Parses a plain-text / Moxfield / Archidekt / MTGO decklist and resolves cards via the catalog.
+ */
+export async function resolveDeckDraftFromText(
+  rawText: string,
+  resolveCards: ResolveCardsFn,
+  fallbackName = 'Imported Commander Deck',
+): Promise<ResolvedDeckTextResult | null> {
+  const parsed = parseDeckListText(rawText);
+  if (parsed.lines.length === 0) return null;
+
+  const uniqueNames = Array.from(new Set(parsed.lines.map((line) => line.name)));
+  const { byName } = await resolveCards({ names: uniqueNames });
+
+  const commanders: CompactCard[] = [];
+  const mainboard: Record<string, DeckCardEntry> = {};
+  const sideboard: Record<string, DeckCardEntry> = {};
+  const missingNames: string[] = [];
+  let importedCount = 0;
+
+  for (const line of parsed.lines) {
+    const card = byName[line.name.trim().toLowerCase()];
+    if (!card) {
+      if (!missingNames.includes(line.name)) {
+        missingNames.push(line.name);
+      }
+      continue;
+    }
+
+    if (line.section === 'commander' && card.isCommanderEligible && commanders.length < 2) {
+      if (!commanders.some((c) => c.id === card.id)) {
+        commanders.push(card);
+        importedCount += 1;
+      }
+      continue;
+    }
+
+    const targetBoard = line.section === 'sideboard' ? sideboard : mainboard;
+    const existing = targetBoard[card.id];
+    targetBoard[card.id] = {
+      card,
+      quantity: (existing?.quantity ?? 0) + line.quantity,
+    };
+    importedCount += line.quantity;
+  }
+
+  const now = new Date().toISOString();
+  const draft: DeckDraft = {
+    id: generateDeckId(),
+    name: parsed.name || fallbackName,
+    commanders,
+    mainboard,
+    sideboard,
+    lockSearchToCommanderIdentity: true,
+    visibility: 'private',
+    revision: 0,
+    syncStatus: 'local',
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  return { draft, importedCount, missingNames };
 }

@@ -68,7 +68,7 @@ V1 uses **Local-First storage** (`IndexedDB` auto-save + compressed shareable de
 * **How it works:** Evaluates your ramp package against your Commander's MV (e.g., warning when a 3-mana Commander is paired with 3-mana mana rocks that compete for Turn 3, suggesting 1-mana or 2-mana ramp instead).
 
 ### Commander Bracket (1–4) Evaluator
-* **Concept:** Helps players tune decks for their playgroup's power level. *(The **Budget Swap Finder** companion feature is now shipped in Studio, Audit, Quick Drawer, and Card Detail views!)*
+* **Concept:** Helps players tune decks for their playgroup's power level. *(The **Budget Swap Finder** companion feature is now shipped in Studio, Quick Drawer, and Card Detail views!)*
 * **How it works:** Scans the 100-card list for fast mana, tutors, known 2-card combos, and official Commander "Game Changers" to estimate its Bracket (1–4).
 
 ### Physical Card Scanner (In-Browser Camera OCR & Visual Matching)

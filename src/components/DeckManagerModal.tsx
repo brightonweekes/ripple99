@@ -21,12 +21,11 @@ import {
   calculateDeckPriceUsd,
   downloadDeckSnapshotPng,
 } from '../deck/deckCardExporter.js';
-import { exportDeckToText } from '../deck/deckSerializer.js';
+import { exportDeckToText, resolveDeckDraftFromText } from '../deck/deckSerializer.js';
 import { encodeDeckToUrlParam } from '../deck/urlCodec.js';
 import type { CompactCard } from '../types/card.js';
 import type { CloudUser, DeckVisibility, SyncStatus } from '../types/cloud.js';
 import type { DeckDraft } from '../types/deck.js';
-import { resolveDeckDraftFromText } from './DeckAuditModal.js';
 
 export type DeckManagerTab = 'decks' | 'import-export' | 'share';
 

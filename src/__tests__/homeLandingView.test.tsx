@@ -126,7 +126,6 @@ describe('HomeLandingView & Minimal Home Header', () => {
       onOpenMobileFilters: () => {},
       onOpenDeckDrawer: () => {},
       onOpenDeckManager: () => {},
-      onOpenAudit: () => {},
       onOpenFriends: () => {},
       onOpenCloudAuthOrAccount: () => {},
       onMatchCommanderSynergy: () => {},
@@ -149,13 +148,13 @@ describe('HomeLandingView & Minimal Home Header', () => {
 
     const catalogHtml = renderToStaticMarkup(<HeaderBar {...baseProps} activeTab="search" />);
     expect(catalogHtml).toContain('Search name, type, or');
-    expect(catalogHtml).toContain('>Audit<');
+    expect(catalogHtml).not.toContain('>Audit<');
     expect(catalogHtml).toContain('42/100');
     expect(catalogHtml).toContain('aria-label="Clear commander"');
 
     const studioHtml = renderToStaticMarkup(<HeaderBar {...baseProps} activeTab="deck" />);
     expect(studioHtml).toContain('Search name, type, or');
-    expect(studioHtml).toContain('>Audit<');
+    expect(studioHtml).not.toContain('>Audit<');
     expect(studioHtml).toContain('42/100');
   });
 
@@ -508,7 +507,7 @@ describe('HomeLandingView & Minimal Home Header', () => {
       label: 'Find Synergies (22 slots left) →',
     });
 
-    // 5. Full 100-card healthy deck -> Run 99 Audit
+    // 5. Full 100-card healthy deck -> null (hides amber gap CTA)
     expect(
       computeBiggestDeckGap(
         deckWithCmd,
@@ -526,10 +525,7 @@ describe('HomeLandingView & Minimal Home Header', () => {
           },
         }),
       ),
-    ).toEqual({
-      kind: 'audit',
-      label: 'Run 99 Audit →',
-    });
+    ).toBeNull();
   });
 
   it('renders HomeLandingView cleanly across cold start, commander, partner, non-commander, and multi-deck edge cases', () => {
@@ -616,7 +612,6 @@ describe('HomeLandingView & Minimal Home Header', () => {
       onQuickFilterRole: () => {},
       onChooseCommander: () => {},
       onOpenStudio: () => {},
-      onOpenAudit: () => {},
       onSwitchDeck: () => {},
     };
 
@@ -699,6 +694,32 @@ describe('HomeLandingView & Minimal Home Header', () => {
     expect(nonCmdBlockedHtml).toContain('Add to Deck');
     expect(nonCmdBlockedHtml).toContain('Outside Commander color identity');
     expect(nonCmdBlockedHtml).not.toContain('Set as Commander');
+
+    // 5. Complete healthy 100-card deck hides amber gap CTA while keeping Open Studio
+    const healthyHtml = renderToStaticMarkup(
+      <HomeLandingView
+        {...sharedProps}
+        deck={partnerDeck}
+        analytics={makeAnalytics({
+          totalCount: 100,
+          roleCounts: {
+            lands: 36,
+            draw: 10,
+            ramp: 10,
+            removal: 8,
+            wipe: 3,
+            tutor: 0,
+            recursion: 0,
+            protection: 0,
+          },
+        })}
+        totalCardCount={100}
+      />,
+    );
+    expect(healthyHtml).toContain('100/100');
+    expect(healthyHtml).toContain('Open Studio');
+    expect(healthyHtml).not.toContain('Run 99 Audit');
+    expect(healthyHtml).not.toContain('Fix Biggest Gap');
   });
 
   it('executes real 32k-card Home synergy lookups for Commander and non-Commander cards within latency budget', () => {

@@ -1,7 +1,6 @@
 import {
   AlertTriangle,
   BookMarked,
-  ClipboardCheck,
   Cloud,
   Crown,
   FolderOpen,
@@ -44,7 +43,6 @@ interface HeaderBarProps {
   onOpenDeckDrawer: () => void;
   onOpenDeckManager: () => void;
   onOpenScanner?: () => void;
-  onOpenAudit?: () => void;
   onOpenFriends?: () => void;
   onOpenCloudAuthOrAccount?: () => void;
   onMatchCommanderSynergy: () => void;
@@ -70,7 +68,6 @@ export function HeaderBar({
   onOpenDeckDrawer,
   onOpenDeckManager,
   onOpenScanner,
-  onOpenAudit,
   onOpenFriends,
   onOpenCloudAuthOrAccount,
   onMatchCommanderSynergy,
@@ -211,7 +208,7 @@ export function HeaderBar({
           </div>
         )}
 
-        {/* Right Actions: Commander Pill, Audit, Decks, Deck Drawer, Friends, Account */}
+        {/* Right Actions: Commander Pill, Scan, Decks, Deck Drawer, Friends, Account */}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {!isHomeView && commanders.length > 0 && (
             <div className="flex items-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-xs">
@@ -264,18 +261,6 @@ export function HeaderBar({
             >
               <ScanLine className="h-3.5 w-3.5 text-amber-400" />
               <span>Scan</span>
-            </button>
-          )}
-
-          {!isHomeView && onOpenAudit && (
-            <button
-              type="button"
-              onClick={onOpenAudit}
-              title="Instant 99 Audit — paste any Commander decklist or check your current deck"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-emerald-400/60 hover:text-emerald-200"
-            >
-              <ClipboardCheck className="h-3.5 w-3.5 text-emerald-400" />
-              <span className="hidden sm:inline">Audit</span>
             </button>
           )}
 

@@ -38,8 +38,7 @@ const LAND_TARGET_MIN = ROLE_TARGETS.find((t) => t.role === 'lands')?.targetMin 
 export type BiggestDeckGap =
   | { kind: 'commander'; label: string }
   | { kind: 'role'; role: FunctionalRole | 'lands'; deficit: number; label: string }
-  | { kind: 'synergy'; remainingSlots: number; label: string }
-  | { kind: 'audit'; label: string };
+  | { kind: 'synergy'; remainingSlots: number; label: string };
 
 /**
  * Builds the worker search filter used on Home (and when expanding into Catalog)
@@ -131,7 +130,7 @@ export function shouldShowActiveDeckBar(
 export function computeBiggestDeckGap(
   deck: DeckDraft,
   analytics: DeckAnalyticsReport,
-): BiggestDeckGap {
+): BiggestDeckGap | null {
   if (deck.commanders.length === 0) {
     return { kind: 'commander', label: 'Pick a Commander in Catalog →' };
   }
@@ -180,7 +179,7 @@ export function computeBiggestDeckGap(
     };
   }
 
-  return { kind: 'audit', label: 'Run 99 Audit →' };
+  return null;
 }
 
 function formatPriceUsd(priceUsd: number | null): string {
@@ -213,7 +212,6 @@ export interface HomeLandingViewProps {
   onQuickFilterRole: (role: FunctionalRole | 'lands') => void;
   onChooseCommander: () => void;
   onOpenStudio: () => void;
-  onOpenAudit: () => void;
   onSwitchDeck: (deckId: string) => void;
 }
 
@@ -238,7 +236,6 @@ export function HomeLandingView({
   onQuickFilterRole,
   onChooseCommander,
   onOpenStudio,
-  onOpenAudit,
   onSwitchDeck,
 }: HomeLandingViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -481,6 +478,7 @@ export function HomeLandingView({
   );
 
   const handleGapAction = useCallback(() => {
+    if (!biggestGap) return;
     switch (biggestGap.kind) {
       case 'commander':
         onChooseCommander();
@@ -495,16 +493,12 @@ export function HomeLandingView({
           onOpenStudio();
         }
         break;
-      case 'audit':
-        onOpenAudit();
-        break;
     }
   }, [
     biggestGap,
     deck.commanders,
     onChooseCommander,
     onExploreSynergiesInCatalog,
-    onOpenAudit,
     onOpenStudio,
     onQuickFilterRole,
   ]);
@@ -1030,13 +1024,15 @@ export function HomeLandingView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleGapAction}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-amber-400"
-            >
-              {biggestGap.label}
-            </button>
+            {biggestGap && (
+              <button
+                type="button"
+                onClick={handleGapAction}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-amber-400"
+              >
+                {biggestGap.label}
+              </button>
+            )}
 
             <button
               type="button"

@@ -4,7 +4,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { BudgetSwapsModal } from '../components/BudgetSwapsModal.js';
 import { CardDetailModal } from '../components/CardDetailModal.js';
-import { DeckAuditModal } from '../components/DeckAuditModal.js';
 import { DeckWorkspace } from '../components/DeckWorkspace.js';
 import { QuickDeckDrawer } from '../components/QuickDeckDrawer.js';
 import { computeDeckAnalytics } from '../deck/deckAnalytics.js';
@@ -509,7 +508,7 @@ describe('Budget Card Substitution Engine & UI', () => {
     });
   });
 
-  it('renders BudgetSwapsModal and surface triggers cleanly across Workspace, Drawer, Audit, and Detail', () => {
+  it('renders BudgetSwapsModal and surface triggers cleanly across Workspace, Drawer, and Detail', () => {
     const yarok = byName.get('Yarok, the Desecrated')!;
     const craterhoof = byName.get('Craterhoof Behemoth')!;
     const forest = byName.get('Forest')!;
@@ -602,22 +601,6 @@ describe('Budget Card Substitution Engine & UI', () => {
       />,
     );
     expect(drawerHtml).toContain('Budget Swaps');
-
-    const auditHtml = renderToStaticMarkup(
-      <DeckAuditModal
-        open={true}
-        activeDeck={draft}
-        activeDeckPriceUsd={30}
-        initialAuditResult={{ draft, missingNames: [], isCurrentDeck: false }}
-        initialUpgradeMatches={[]}
-        resolveCards={async () => ({ byId: {}, byName: {} })}
-        findBudgetSwaps={noopFindBudgetSwaps}
-        onClose={() => {}}
-        onImportDeckDraft={() => {}}
-        onFindMissingRole={() => {}}
-      />,
-    );
-    expect(auditHtml).toContain('Budget Swaps');
 
     const detailHtml = renderToStaticMarkup(
       <CardDetailModal

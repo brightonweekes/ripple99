@@ -18,7 +18,6 @@ import {
   type SharedCollectionPreview,
 } from './components/CollectionsWorkspace.js';
 import { CommandersICanBuildModal } from './components/CommandersICanBuildModal.js';
-import { DeckAuditModal } from './components/DeckAuditModal.js';
 import { DeckManagerModal, type DeckManagerTab } from './components/DeckManagerModal.js';
 import { DeckWorkspace } from './components/DeckWorkspace.js';
 import { FilterSidebar } from './components/FilterSidebar.js';
@@ -242,7 +241,6 @@ export function App() {
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [deckDrawerOpen, setDeckDrawerOpen] = useState(false);
   const [deckManagerTab, setDeckManagerTab] = useState<DeckManagerTab | null>(null);
-  const [auditModalOpen, setAuditModalOpen] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannerTargetCollectionId, setScannerTargetCollectionId] = useState<string | null>(null);
   const [commandersAnalyzerState, setCommandersAnalyzerState] = useState<{
@@ -636,17 +634,10 @@ export function App() {
       }
     }
 
-    if (intent.tool === 'audit') {
-      setAuditModalOpen(true);
-      return;
-    }
-
     if (intent.tool === 'budget-swaps') {
+      setActiveTab('deck');
       if (Object.keys(deck.mainboard).length > 0) {
-        setActiveTab('deck');
         setBudgetSwapModalState({ open: true, targetCardId: null });
-      } else {
-        setAuditModalOpen(true);
       }
       return;
     }
@@ -1051,18 +1042,16 @@ export function App() {
   );
 
   const handleQuickFilterRole = useCallback(
-    (role: FunctionalRole | 'lands', overrideColorIdentity?: ManaColor[] | null) => {
+    (role: FunctionalRole | 'lands') => {
       updateFilter({
         roles: role === 'lands' ? [] : [role],
         cardTypes: role === 'lands' ? ['Land'] : [],
         commanderOnly: false,
         partnerType: null,
         colorIdentity:
-          overrideColorIdentity !== undefined
-            ? overrideColorIdentity
-            : deck.lockSearchToCommanderIdentity && deck.commanders.length > 0
-              ? combinedColorIdentity
-              : filter.colorIdentity,
+          deck.lockSearchToCommanderIdentity && deck.commanders.length > 0
+            ? combinedColorIdentity
+            : filter.colorIdentity,
       });
       setActiveTab('search');
     },
@@ -1384,7 +1373,6 @@ export function App() {
           onOpenDeckDrawer={() => setDeckDrawerOpen(true)}
           onOpenDeckManager={() => setDeckManagerTab('decks')}
           onOpenScanner={() => setScannerOpen(true)}
-          onOpenAudit={() => setAuditModalOpen(true)}
           onOpenFriends={handleOpenFriendsModal}
           onOpenCloudAuthOrAccount={handleOpenCloudAuthOrAccount}
           onMatchCommanderSynergy={handleMatchCommanderSynergy}
@@ -1449,7 +1437,6 @@ export function App() {
           onQuickFilterRole={handleQuickFilterRole}
           onChooseCommander={handleChooseCommander}
           onOpenStudio={() => setActiveTab('deck')}
-          onOpenAudit={() => setAuditModalOpen(true)}
           onSwitchDeck={(deckId) => {
             void handleSwitchDeck(deckId);
           }}
@@ -1605,7 +1592,6 @@ export function App() {
           onOpenBudgetSwaps={(targetCardId) =>
             setBudgetSwapModalState({ open: true, targetCardId: targetCardId ?? null })
           }
-          onOpenScanner={() => setScannerOpen(true)}
           onChooseCommander={handleChooseCommander}
           onInspectCard={handleInspectRawCard}
         />
@@ -1665,27 +1651,6 @@ export function App() {
           setAuthModalOpen(true);
         }}
         onOpenTableQr={cloudShareActive ? () => setTableQrOpen(true) : undefined}
-      />
-
-      {/* Instant 99 Audit Modal */}
-      <DeckAuditModal
-        open={auditModalOpen}
-        activeDeck={deck}
-        activeDeckPriceUsd={totalDeckPriceUsd}
-        resolveCards={resolveCards}
-        runOneOffSearch={runOneOffSearch}
-        findBudgetSwaps={findBudgetSwaps}
-        suppressEscapeClose={Boolean(inspectedMatch)}
-        onAddUpgradeCard={addCard}
-        onSwapDeckCard={swapCard}
-        onInspectCard={handleInspectRawCard}
-        onClose={() => setAuditModalOpen(false)}
-        onImportDeckDraft={handleImportDeckDraft}
-        onOpenCurrentStudio={() => setActiveTab('deck')}
-        onFindMissingRole={(role, auditedIdentity) => {
-          handleQuickFilterRole(role, auditedIdentity);
-          setAuditModalOpen(false);
-        }}
       />
 
       {/* Full-Deck & Per-Card Budget Swap Finder */}

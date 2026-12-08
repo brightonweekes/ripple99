@@ -1,6 +1,6 @@
 import type { RippleMode } from '../types/search.js';
 
-export type AppLaunchTool = 'audit' | 'budget-swaps' | 'partner' | 'ripple';
+export type AppLaunchTool = 'budget-swaps' | 'partner' | 'ripple';
 
 export interface AppLaunchIntent {
   commanderQuery: string | null;
@@ -18,8 +18,6 @@ const VALID_RIPPLE_MODES = new Set<RippleMode>([
 ]);
 
 const TOOL_ALIASES: Readonly<Record<string, AppLaunchTool>> = {
-  audit: 'audit',
-  'deck-auditor': 'audit',
   'budget-swaps': 'budget-swaps',
   swaps: 'budget-swaps',
   partner: 'partner',

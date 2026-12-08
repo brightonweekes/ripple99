@@ -65,6 +65,9 @@ describe('Stage 4 Programmatic SEO & Deep-Link System', () => {
     const badMode = parseAppLaunchIntent('?commander=Atraxa&mode=bogus&budget=notanumber');
     expect(badMode.rippleMode).toBeNull();
     expect(badMode.maxPriceUsd).toBeNull();
+
+    expect(parseAppLaunchIntent('?tool=audit').tool).toBeNull();
+    expect(parseAppLaunchIntent('?tool=deck-auditor').tool).toBeNull();
   });
 
   it('produces unique URL-safe slugs and escapes HTML and JSON-LD script breakouts', () => {
@@ -95,7 +98,7 @@ describe('Stage 4 Programmatic SEO & Deep-Link System', () => {
     expect(stats.commanderPages).toBe(manifest.commanderCount);
     expect(stats.themePages).toBe(THEME_METADATA.length);
     expect(stats.budgetPages).toBe(THEME_METADATA.length);
-    expect(stats.toolPages).toBe(4);
+    expect(stats.toolPages).toBe(3);
     expect(stats.hubPages).toBe(4);
     expect(stats.sitemapFiles).toBe(4);
     expect(stats.totalGeneratedFiles).toBeLessThan(CLOUDFLARE_PAGES_FILE_LIMIT / 2);
@@ -145,6 +148,7 @@ describe('Stage 4 Programmatic SEO & Deep-Link System', () => {
     }
 
     // Check Tools & Sitemaps
+    expect(existsSync(path.join(outDir, 'tools', 'deck-auditor'))).toBe(false);
     const swapsToolHtml = readFileSync(
       path.join(outDir, 'tools', 'budget-swaps', 'index.html'),
       'utf8',

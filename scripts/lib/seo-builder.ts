@@ -875,21 +875,8 @@ export function generateSeoPages(options: {
     });
   }
 
-  // 3. Render Standalone Tool Pages (4 shipped tools)
+  // 3. Render Standalone Tool Pages (3 shipped tools)
   const toolDefs = [
-    {
-      slug: 'deck-auditor',
-      title: 'Instant 99 Commander Deck Auditor | Ripple99',
-      h1: 'Instant 99 Commander Deck Auditor',
-      desc: 'Paste any Moxfield, Archidekt, or plain-text Commander decklist for an instant 5-second mana curve, color-pip, role deficit, and under-$1 upgrade audit.',
-      launchUrl: '/?tool=audit',
-      cta: 'Paste a Decklist to Audit Now',
-      bullets: [
-        'Checks Ramp, Card Draw, Targeted Removal, Board Wipes, Lands, Recursion, and Protection targets automatically.',
-        'Compares color pips in your spells against color production in your lands and ramp.',
-        'Recommends missing under-$1 Ripple synergy upgrades outside your list and exports straight back to Moxfield text.',
-      ],
-    },
     {
       slug: 'budget-swaps',
       title: '1-Click MTG Commander Budget Swap Finder | Ripple99',
@@ -1076,8 +1063,8 @@ export function generateSeoPages(options: {
     outDir,
     '/tools/',
     renderLayout({
-      title: 'Free MTG Commander Deck Tools (Audit, Budget Swaps, Ripple & Partners) | Ripple99',
-      description: 'Free local-first Commander deckbuilding utilities: Instant 99 Audit, 1-Click Budget Swap Finder, Ripple Chains Synergy, and Partner Finder.',
+      title: 'Free MTG Commander Deck Tools (Budget Swaps, Ripple & Partners) | Ripple99',
+      description: 'Free local-first Commander deckbuilding utilities: 1-Click Budget Swap Finder, Ripple Chains Synergy, and Partner Finder.',
       canonicalPath: '/tools/',
       jsonLd: {
         '@context': 'https://schema.org',

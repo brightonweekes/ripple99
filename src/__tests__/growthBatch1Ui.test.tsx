@@ -6,14 +6,6 @@ import { hasAuthReturnIntent, hasCloudUrlIntent } from '../App.js';
 import { ActiveFilterBar } from '../components/ActiveFilterBar.js';
 import { CardDetailModal } from '../components/CardDetailModal.js';
 import { CardTile } from '../components/CardTile.js';
-import {
-  addUpgradeCardToAuditDraft,
-  auditRoleTargets,
-  buildAuditUpgradeSearchFilter,
-  DeckAuditModal,
-  filterAuditUpgradeMatches,
-  resolveDeckDraftFromText,
-} from '../components/DeckAuditModal.js';
 import { DeckManagerModal } from '../components/DeckManagerModal.js';
 import { DeckWorkspace } from '../components/DeckWorkspace.js';
 import { HeaderBar } from '../components/HeaderBar.js';
@@ -27,14 +19,13 @@ import {
 } from '../components/QuickStartBanner.js';
 import { Ripple99Logo } from '../components/Ripple99Logo.js';
 import { SharedDeckBanner } from '../components/SharedDeckBanner.js';
-import { computeDeckAnalytics, ROLE_TARGETS } from '../deck/deckAnalytics.js';
+import { computeDeckAnalytics } from '../deck/deckAnalytics.js';
+import { resolveDeckDraftFromText } from '../deck/deckSerializer.js';
 import type { SyncCatalogResult } from '../db/cardDb.js';
-import { buildEmptySearchResponse } from '../hooks/useCardSearch.js';
 import type { CompactCard, DataManifest, ManaColor } from '../types/card.js';
 import type { DeckDraft } from '../types/deck.js';
 import {
   DEFAULT_SEARCH_FILTER,
-  type ScoredCardMatch,
   type SyncStatusPayload,
   type WorkerResponseMessage,
 } from '../types/search.js';
@@ -97,7 +88,7 @@ describe('Ripple99 Growth Batch 1 UI & Helpers', () => {
     expect(html).toContain('<path');
   });
 
-  it('renders HeaderBar with Ripple99 brand, motto, and optional Audit button', () => {
+  it('renders HeaderBar with Ripple99 brand and motto without Audit button', () => {
     const baseProps = {
       query: '',
       onQueryChange: () => {},
@@ -114,19 +105,14 @@ describe('Ripple99 Growth Batch 1 UI & Helpers', () => {
       onClearCommanders: () => {},
     };
 
-    const withAuditHtml = renderToStaticMarkup(
-      <HeaderBar {...baseProps} onOpenAudit={() => {}} />,
-    );
-    expect(withAuditHtml).toContain('data-testid="ripple99-logo"');
-    expect(withAuditHtml).toContain('Ripple99');
-    expect(withAuditHtml).toContain('Build Decks, Not Piles');
-    expect(withAuditHtml).not.toContain('Commander Builder Ultra');
-    expect(withAuditHtml).toContain('>Audit<');
-    expect(withAuditHtml).not.toContain('Re-sync IndexedDB card catalog');
-    expect(withAuditHtml).not.toContain('14ms');
-
-    const withoutAuditHtml = renderToStaticMarkup(<HeaderBar {...baseProps} />);
-    expect(withoutAuditHtml).not.toContain('>Audit<');
+    const html = renderToStaticMarkup(<HeaderBar {...baseProps} />);
+    expect(html).toContain('data-testid="ripple99-logo"');
+    expect(html).toContain('Ripple99');
+    expect(html).toContain('Build Decks, Not Piles');
+    expect(html).not.toContain('Commander Builder Ultra');
+    expect(html).not.toContain('>Audit<');
+    expect(html).not.toContain('Re-sync IndexedDB card catalog');
+    expect(html).not.toContain('14ms');
   });
 
   it('renders LegalFooter with Wizards Fan Content disclaimer, Scryfall attribution, and Privacy & Terms modal', () => {
@@ -160,13 +146,12 @@ describe('Ripple99 Growth Batch 1 UI & Helpers', () => {
         activeTab="search"
         initialDismissed={false}
         resolveCards={noopResolveCards}
-        onOpenAudit={() => {}}
         onSelectSampleCommander={() => {}}
       />,
     );
     expect(visibleHtml).toContain('Build Decks, Not Piles');
     expect(visibleHtml).toContain('32,643');
-    expect(visibleHtml).toContain('Instant 99 Audit');
+    expect(visibleHtml).not.toContain('Instant 99 Audit');
     expect(visibleHtml).toContain('Atraxa, Praetors&#x27; Voice');
     expect(visibleHtml).toContain('Meren of Clan Nel Toth');
     expect(visibleHtml).toContain('Veyran, Voice of Duality');
@@ -177,7 +162,6 @@ describe('Ripple99 Growth Batch 1 UI & Helpers', () => {
         activeTab="deck"
         initialDismissed={false}
         resolveCards={noopResolveCards}
-        onOpenAudit={() => {}}
         onSelectSampleCommander={() => {}}
       />,
     );
@@ -188,7 +172,6 @@ describe('Ripple99 Growth Batch 1 UI & Helpers', () => {
         activeTab="search"
         initialDismissed
         resolveCards={noopResolveCards}
-        onOpenAudit={() => {}}
         onSelectSampleCommander={() => {}}
       />,
     );
@@ -221,7 +204,7 @@ describe('Ripple99 Growth Batch 1 UI & Helpers', () => {
     expect(persistQuickStartDismissed(throwingStorage)).toBe(false);
   });
 
-  it('resolves decklists, audits role targets, and renders DeckAuditModal states', async () => {
+  it('resolves decklists from plain text into structured drafts', async () => {
     const meren = makeCard({
       id: 'cmd-meren',
       name: 'Meren of Clan Nel Toth',
@@ -282,53 +265,6 @@ describe('Ripple99 Growth Batch 1 UI & Helpers', () => {
     expect(resolved!.draft.mainboard['swamp']?.quantity).toBe(15);
     expect(resolved!.draft.sideboard['sol-ring']?.quantity).toBe(1);
     expect(resolved!.missingNames).toEqual(['Missing Mystery Card']);
-
-    const analytics = computeDeckAnalytics(resolved!.draft);
-    const roleAudit = auditRoleTargets(analytics);
-    expect(roleAudit).toHaveLength(ROLE_TARGETS.length);
-    expect(roleAudit.find((r) => r.role === 'lands')?.status).toBe('deficit');
-    expect(roleAudit.find((r) => r.role === 'ramp')?.status).toBe('deficit');
-
-    const closedHtml = renderToStaticMarkup(
-      <DeckAuditModal
-        open={false}
-        activeDeck={makeDeck()}
-        resolveCards={noopResolveCards}
-        onClose={() => {}}
-        onImportDeckDraft={() => {}}
-        onFindMissingRole={() => {}}
-      />,
-    );
-    expect(closedHtml).toBe('');
-
-    const reportHtml = renderToStaticMarkup(
-      <DeckAuditModal
-        open
-        activeDeck={resolved!.draft}
-        activeDeckPriceUsd={11.5}
-        initialAuditResult={{
-          draft: resolved!.draft,
-          missingNames: resolved!.missingNames,
-          isCurrentDeck: true,
-        }}
-        resolveCards={noopResolveCards}
-        onClose={() => {}}
-        onImportDeckDraft={() => {}}
-        onFindMissingRole={() => {}}
-      />,
-    );
-
-    expect(reportHtml).toContain('Instant 99 Audit');
-    expect(reportHtml).toContain('Meren Reanimator');
-    expect(reportHtml).toContain('17 / 100');
-    expect(reportHtml).toContain('Not Yet Legal');
-    expect(reportHtml).toContain('Unrecognized cards (1)');
-    expect(reportHtml).toContain('Missing Mystery Card');
-    expect(reportHtml).toContain('Find missing Lands');
-    expect(reportHtml).toContain('Find missing Ramp');
-    expect(reportHtml).toContain('Open in Ripple99 Studio');
-    expect(reportHtml).toContain('Copy Moxfield Text');
-    expect(reportHtml).toContain('Audit Current Deck');
   });
 
   it('renders Share in DeckWorkspace (omitting Export PNG and Table QR) and keeps Export PNG in DeckManagerModal Share tab', () => {
@@ -373,6 +309,7 @@ describe('Ripple99 Growth Batch 1 UI & Helpers', () => {
     expect(workspaceHtml).not.toContain('Share Link');
     expect(workspaceHtml).not.toContain('Export PNG');
     expect(workspaceHtml).not.toContain('Table QR');
+    expect(workspaceHtml).not.toContain('Scan Cards');
 
     const managerShareHtml = renderToStaticMarkup(
       <DeckManagerModal
@@ -405,197 +342,6 @@ describe('Ripple99 Growth Batch 1 UI & Helpers', () => {
     expect(hasAuthReturnIntent('')).toBe(false);
     expect(hasAuthReturnIntent('?deck=abc')).toBe(false);
     expect(hasAuthReturnIntent('?authReturn=1')).toBe(true);
-  });
-
-  it('builds Under-$1 Synergy Upgrade filters from commanders, mainboard fallback themes, or returns null when empty', () => {
-    const emptyDeck = makeDeck();
-    expect(buildAuditUpgradeSearchFilter(emptyDeck)).toBeNull();
-
-    const noThemeDeck = makeDeck({
-      mainboard: {
-        van1: { card: makeCard({ id: 'van1', name: 'Vanilla Bear', themes: [] }), quantity: 1 },
-      },
-    });
-    expect(buildAuditUpgradeSearchFilter(noThemeDeck)).toBeNull();
-
-    const atraxa = makeCard({
-      id: 'cmd-atraxa',
-      name: "Atraxa, Praetors' Voice",
-      colorIdentity: ['W', 'U', 'B', 'G'],
-      isCommanderEligible: true,
-      themes: ['proliferate', 'plus-one-counters'],
-      roles: ['draw'],
-    });
-    const commanderFilter = buildAuditUpgradeSearchFilter(
-      makeDeck({ commanders: [atraxa] }),
-    );
-    expect(commanderFilter).toEqual({
-      ...DEFAULT_SEARCH_FILTER,
-      colorIdentity: ['W', 'U', 'B', 'G'],
-      themeQuery: 'proliferate plus-one-counters draw',
-      maxPriceUsd: 1,
-      sortBy: 'synergy',
-      commanderOnly: false,
-      page: 1,
-      pageSize: 40,
-    });
-
-    const colorlessCmd = makeCard({
-      id: 'cmd-kozilek',
-      name: 'Kozilek',
-      colorIdentity: [],
-      isCommanderEligible: true,
-      themes: ['artifacts'],
-    });
-    const colorlessFilter = buildAuditUpgradeSearchFilter(
-      makeDeck({ commanders: [colorlessCmd] }),
-    );
-    expect(colorlessFilter?.colorIdentity).toEqual([]);
-    expect(colorlessFilter?.themeQuery).toBe('artifacts');
-
-    const noCommanderDeck = makeDeck({
-      mainboard: {
-        m1: { card: makeCard({ id: 'm1', name: 'C1', themes: ['tokens', 'aristocrats'] }), quantity: 1 },
-        m2: { card: makeCard({ id: 'm2', name: 'C2', themes: ['tokens', 'sacrifice'] }), quantity: 1 },
-        m3: { card: makeCard({ id: 'm3', name: 'C3', themes: ['tokens', 'aristocrats', 'mill'] }), quantity: 1 },
-        m4: { card: makeCard({ id: 'm4', name: 'C4', themes: ['sacrifice'] }), quantity: 1 },
-      },
-    });
-    const fallbackFilter = buildAuditUpgradeSearchFilter(noCommanderDeck);
-    expect(fallbackFilter).not.toBeNull();
-    expect(fallbackFilter?.colorIdentity).toBeNull();
-    expect(fallbackFilter?.themeQuery).toBe('tokens aristocrats sacrifice');
-    expect(fallbackFilter?.maxPriceUsd).toBe(1);
-    expect(fallbackFilter?.sortBy).toBe('synergy');
-    expect(fallbackFilter?.pageSize).toBe(40);
-  });
-
-  it('filters upgrade matches by id, oracleId across boards, excludes basic lands, and respects limit', () => {
-    const cmd = makeCard({
-      id: 'cmd-1',
-      oracleId: 'oracle-cmd-1',
-      name: 'Meren',
-      isCommanderEligible: true,
-    });
-    const mainCard = makeCard({
-      id: 'main-printing-a',
-      oracleId: 'oracle-shared-main',
-      name: 'Sakura-Tribe Elder',
-    });
-    const sbCard = makeCard({
-      id: 'sb-1',
-      oracleId: 'oracle-sb-1',
-      name: 'Victimize',
-    });
-    const draft = makeDeck({
-      commanders: [cmd],
-      mainboard: {
-        [mainCard.id]: { card: mainCard, quantity: 1 },
-      },
-      sideboard: {
-        [sbCard.id]: { card: sbCard, quantity: 1 },
-      },
-    });
-
-    const candidates: ScoredCardMatch[] = [
-      {
-        card: makeCard({ id: 'cmd-1', oracleId: 'oracle-other', name: 'Meren Dup ID' }),
-        synergyScore: 99,
-        matchedReasons: ['Theme: Graveyard'],
-      },
-      {
-        card: makeCard({ id: 'main-printing-b', oracleId: 'oracle-shared-main', name: 'Sakura-Tribe Elder Reprint' }),
-        synergyScore: 95,
-        matchedReasons: ['Theme: Sacrifice'],
-      },
-      {
-        card: makeCard({ id: 'sb-printing-b', oracleId: 'oracle-sb-1', name: 'Victimize Reprint' }),
-        synergyScore: 90,
-        matchedReasons: ['Theme: Reanimator'],
-      },
-      {
-        card: makeCard({ id: 'basic-swamp', oracleId: 'oracle-swamp', name: 'Swamp', typeLine: 'Basic Land — Swamp' }),
-        synergyScore: 85,
-        matchedReasons: [],
-      },
-      {
-        card: makeCard({ id: 'basic-snow', oracleId: 'oracle-snow', name: 'Snow-Covered Forest', typeLine: 'Basic Snow Land — Forest' }),
-        synergyScore: 84,
-        matchedReasons: [],
-      },
-      ...Array.from({ length: 12 }, (_, idx) => ({
-        card: makeCard({
-          id: `upg-${idx + 1}`,
-          oracleId: `oracle-upg-${idx + 1}`,
-          name: `Budget Upgrade ${idx + 1}`,
-          priceUsd: 0.25,
-        }),
-        synergyScore: 80 - idx,
-        matchedReasons: ['Theme: Graveyard'],
-      })),
-    ];
-
-    const top10 = filterAuditUpgradeMatches(candidates, draft);
-    expect(top10).toHaveLength(10);
-    expect(top10.map((m) => m.card.id)).toEqual(
-      Array.from({ length: 10 }, (_, idx) => `upg-${idx + 1}`),
-    );
-    expect(filterAuditUpgradeMatches(candidates, draft, 3)).toHaveLength(3);
-  });
-
-  it('renders Top Under-$1 Synergy Upgrades inside DeckAuditModal and updates pasted drafts cleanly', () => {
-    const commander = makeCard({
-      id: 'cmd-veyran',
-      name: 'Veyran, Voice of Duality',
-      colorIdentity: ['U', 'R'],
-      isCommanderEligible: true,
-      themes: ['spellslinger', 'magecraft'],
-    });
-    const draft = makeDeck({ commanders: [commander] });
-
-    const upgradeCard = makeCard({
-      id: 'upg-opt',
-      oracleId: 'oracle-opt',
-      name: 'Opt',
-      manaCost: '{U}',
-      cmc: 1,
-      typeLine: 'Instant',
-      priceUsd: 0.25,
-      themes: ['spellslinger', 'cantrip'],
-    });
-
-    const html = renderToStaticMarkup(
-      <DeckAuditModal
-        open
-        activeDeck={draft}
-        initialAuditResult={{ draft, missingNames: [], isCurrentDeck: false }}
-        initialUpgradeMatches={[
-          {
-            card: upgradeCard,
-            synergyScore: 68,
-            matchedReasons: ['Theme: Spellslinger', 'Theme: Cantrip', 'Role: Card Draw'],
-          },
-        ]}
-        runOneOffSearch={async () => buildEmptySearchResponse(1, DEFAULT_SEARCH_FILTER)}
-        resolveCards={noopResolveCards}
-        onClose={() => {}}
-        onImportDeckDraft={() => {}}
-        onFindMissingRole={() => {}}
-      />,
-    );
-
-    expect(html).toContain('Top Under-$1 Ripple Upgrades');
-    expect(html).toContain('Opt');
-    expect(html).toContain('$0.25');
-    expect(html).toContain('Theme: Spellslinger');
-    expect(html).toContain('Theme: Cantrip');
-    expect(html).not.toContain('Role: Card Draw');
-    expect(html).toContain('+ Add');
-
-    const updatedDraft = addUpgradeCardToAuditDraft(draft, upgradeCard);
-    expect(updatedDraft.mainboard[upgradeCard.id]?.quantity).toBe(1);
-    expect(computeDeckAnalytics(updatedDraft).totalCount).toBe(2);
-    expect(filterAuditUpgradeMatches([{ card: upgradeCard, synergyScore: 68, matchedReasons: [] }], updatedDraft)).toEqual([]);
   });
 
   it('renders Table QR buttons only for online/unlisted cloud-shareable decks in DeckManagerModal', () => {

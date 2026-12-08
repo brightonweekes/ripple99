@@ -4,7 +4,7 @@
 
 Ripple99 is **local-first by default**. If you do not configure any cloud environment variables, the app runs entirely in your browser using `IndexedDB` (`Dexie`) with zero network calls outside static Scryfall artwork (`cards.scryfall.io`).
 
-When you want **multi-device deck sync**, **binders/wishlists/trade lists**, **short cloud share links (`?deck=...`)**, and **friend deck browsing**, you can connect your own **free Firebase Spark project** in ~10 minutes — **no credit card required**.
+When you want **multi-device deck & collection sync**, **binders/wishlists/trade lists**, **short cloud share links (`?deck=...` and `?collection=...`)**, and **friend deck/collection browsing**, you can connect your own **free Firebase Spark project** in ~10 minutes — **no credit card required**.
 
 ---
 
@@ -98,7 +98,7 @@ Firebase Auth rejects OAuth popups/redirects from domains that are not explicitl
 
 ## 6. Deploy Security Rules (`firestore.rules`) & Indexes (`firestore.indexes.json`)
 
-You can deploy the rules and composite indexes directly from the repository root using the Firebase CLI (recommended — deploys both rules and all 5 composite indexes cleanly):
+You can deploy the rules and composite indexes directly from the repository root using the Firebase CLI (recommended — deploys both rules and all 6 composite indexes cleanly):
 
 ### Option A: Firebase CLI (Recommended)
 
@@ -123,11 +123,12 @@ Verify that both [`firestore.rules`](./firestore.rules) and [`firestore.indexes.
 
 If you prefer not to install the CLI:
 1. Open **Firestore Database → Rules** in the Firebase Console, paste the entire contents of [`firestore.rules`](./firestore.rules), and click **Publish**.
-2. Open **Firestore Database → Indexes → Composite** and create the 5 indexes listed in [`firestore.indexes.json`](./firestore.indexes.json):
+2. Open **Firestore Database → Indexes → Composite** and create the 6 indexes listed in [`firestore.indexes.json`](./firestore.indexes.json):
    - `decks`: `ownerUid` (Ascending), `updatedAt` (Descending)
    - `decks`: `visibility` (Ascending), `updatedAt` (Descending)
    - `decks`: `sharedWithUids` (Array-contains), `updatedAt` (Descending)
    - `cardlists`: `ownerUid` (Ascending), `updatedAt` (Descending)
+   - `collections`: `ownerUid` (Ascending), `updatedAt` (Descending)
    - `friendships`: `users` (Array-contains), `updatedAt` (Descending)
 
 ---
@@ -204,9 +205,9 @@ To add extra protection against automated abuse or script scraping against your 
 ### Why This App Stays Safely Within Free Limits
 
 1. **Zero Catalog Reads in Firestore:** The 32,643-card Scryfall index lives statically on Cloudflare Pages (`/data/cards.min.json`) and your browser's `IndexedDB`, costing **0 Firestore reads**.
-2. **Compact Oracle-ID Payloads:** Cloud decks store canonical `oracleId -> quantity` maps (~2–5 KB per 100-card Commander deck) rather than full card objects.
-3. **Incremental Delta Sync:** Sync queries pull only documents with `updatedAt > lastSyncTimestamp`.
-4. **Single-Doc Friend Catalogs:** Browsing a friend's shared decks reads one summary document (`/friendCatalogs/{uid}`) instead of scanning every deck in Firestore.
+2. **Compact Payloads & Chunked Collections:** Cloud decks store canonical `oracleId -> quantity` maps (~2–5 KB per 100-card Commander deck), and large card collections are split into compact hash-bucketed chunk documents (`/collections/{id}/chunks/{bucket}`) so scanning cards only writes the modified bucket(s) rather than rewriting the entire inventory.
+3. **Incremental Delta Sync:** Sync queries pull only documents and collection chunks with `updatedAt > lastSyncTimestamp`.
+4. **Single-Doc Friend Catalogs:** Browsing a friend's shared decks and collections reads one summary document (`/friendCatalogs/{uid}`) instead of scanning every deck or binder in Firestore.
 
 ### Built-In Security Guarantees (`firestore.rules`)
 
