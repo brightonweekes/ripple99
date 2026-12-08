@@ -38,8 +38,13 @@ export interface LoadOnnxRuntimeOptions {
 let cachedRuntime: LoadedScannerRuntime | null = null;
 let loadingPromise: Promise<LoadedScannerRuntime> | null = null;
 
-function defaultImportOnnxRuntime(): Promise<OnnxRuntimeModule> {
-  return import('onnxruntime-web');
+function defaultImportOnnxRuntime(useWebGpuEntry: boolean): Promise<OnnxRuntimeModule> {
+  if (useWebGpuEntry) {
+    return import('onnxruntime-web');
+  }
+  // WASM-only entry loads `ort-wasm-simd-threaded.wasm` (~14.8 MB) instead of the
+  // `.jsep.wasm` binary (~29.5 MB), cutting first-load download in half on non-WebGPU mobile devices.
+  return import('onnxruntime-web/wasm') as Promise<OnnxRuntimeModule>;
 }
 
 /**
@@ -96,12 +101,13 @@ export async function loadOnnxRuntime(
     return loadingPromise;
   }
 
-  const importer = options.importer ?? defaultImportOnnxRuntime;
   const capabilities = detectScannerCapabilities();
   const executionProviders = selectExecutionProviders({
     hasWebGpu: capabilities.hasWebGpu,
     preferWasmOnly: options.preferWasmOnly,
   });
+  const useWebGpuEntry = executionProviders[0] === 'webgpu';
+  const importer = options.importer ?? (() => defaultImportOnnxRuntime(useWebGpuEntry));
   const wasmPaths =
     options.wasmPaths ??
     resolveScannerAssetUrl(SCANNER_ASSET_PATHS.wasmDir, {
@@ -111,6 +117,9 @@ export async function loadOnnxRuntime(
 
   loadingPromise = importer()
     .then((ort) => {
+      if (ort.env) {
+        ort.env.logLevel = 'error';
+      }
       if (ort.env?.wasm) {
         ort.env.wasm.wasmPaths = wasmPaths;
         ort.env.wasm.numThreads = numThreads;

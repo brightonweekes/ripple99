@@ -33,10 +33,16 @@ import {
   PRINTING_FLAG,
   readUuidBytes,
   type BorderColorName,
+  type ScannerArtVectorsIndex,
   type ScannerPrintingsIndex,
   type ScannerSetSymbolsIndex,
 } from './scannerBinaryCodec.js';
-import type { ArtworkSearchResult, ScannerLookupTables } from './vectorSearch.js';
+import {
+  findBestArtworkForOracle,
+  type ArtworkSearchHit,
+  type ArtworkSearchResult,
+  type ScannerLookupTables,
+} from './vectorSearch.js';
 import { computeSetSymbolDescriptor, type RgbaImageData } from './visualDescriptor.js';
 
 export interface BorderClassification {
@@ -50,10 +56,18 @@ export interface FrameRecognitionSignals {
   artworkSearch: ArtworkSearchResult;
   warpedCard: RgbaImageData;
   normalizedCard: RgbaImageData;
+  /** Optional unit-normalized vision query vector for sub-ms OCR-guided Oracle artwork rescue. */
+  queryVector?: Float32Array;
+  /** Optional artwork index paired with `queryVector` for OCR-guided rescue. */
+  artVectorsIndex?: ScannerArtVectorsIndex;
   /** Optional OCR text read from the top title bar. */
   titleOcrText?: string | null;
-  /** Optional OCR text read from the bottom-left collector line. */
+  /** Optional CTC recognition confidence `[0, 1]` for `titleOcrText`. */
+  titleOcrConfidence?: number;
+  /** Optional OCR text read from the bottom-left collector line(s). */
   collectorOcrText?: string | null;
+  /** Optional CTC recognition confidence `[0, 1]` for `collectorOcrText`. */
+  collectorOcrConfidence?: number;
   /** Optional OCR text read from the bottom-center copyright line. */
   copyrightOcrText?: string | null;
 }
@@ -243,24 +257,51 @@ export function resolveCardAndPrinting(
   const artHits = signals.artworkSearch.hits;
   if (artHits.length === 0) return null;
 
-  // 1. Optional Title OCR cross-verification against all MTG card names
+  // 1. Optional Title OCR cross-verification against all ~34k MTG Oracle names
   const titleMatches: TitleMatchCandidate[] = signals.titleOcrText
     ? matchTitleAgainstOracles(signals.titleOcrText, printingsIndex, tables, 5)
     : [];
+  const rawTitleConf = signals.titleOcrConfidence ?? 1;
+  const titleTrust = Math.max(0.45, Math.min(1, 0.45 + 0.55 * rawTitleConf));
   const titleScoreByOracle = new Map<number, number>();
   for (const m of titleMatches) {
-    titleScoreByOracle.set(m.oracleIdx, m.score);
+    titleScoreByOracle.set(m.oracleIdx, m.score * titleTrust);
+  }
+
+  // OCR-Guided Oracle Artwork Rescue:
+  // If Title OCR is confident on an Oracle card that harsh sleeve glare / foil sheen pushed
+  // outside the global top-K artwork hits, score `queryVector` directly against THAT card's
+  // 1–10 artworks (< 0.05 ms) and inject its best-matching artwork into the candidate pool!
+  const candidateHits: ArtworkSearchHit[] = [...artHits];
+  const seenArtIndices = new Set<number>(artHits.map((h) => h.artIdx));
+  if (signals.queryVector && signals.artVectorsIndex && titleMatches.length > 0) {
+    for (const tm of titleMatches.slice(0, 2)) {
+      if (tm.score * titleTrust < 0.78) continue;
+      const rescued = findBestArtworkForOracle(
+        signals.queryVector,
+        tm.oracleIdx,
+        signals.artVectorsIndex,
+        tables,
+      );
+      if (rescued && !seenArtIndices.has(rescued.artIdx)) {
+        seenArtIndices.add(rescued.artIdx);
+        candidateHits.push(rescued);
+      }
+    }
   }
 
   // Fuse Artwork Vector score with Title OCR verification
-  let bestArtHit = artHits[0]!;
+  let bestArtHit = candidateHits[0]!;
   let bestFusedArtScore = -Infinity;
 
-  for (const hit of artHits) {
+  for (const hit of candidateHits) {
     const titleScore = titleScoreByOracle.get(hit.oracleIdx) ?? 0;
     const fused =
       titleMatches.length > 0
-        ? hit.score * 0.72 + titleScore * 0.28 + (titleScore >= 0.85 && hit.score >= 0.65 ? 0.08 : 0)
+        ? hit.score * 0.68 +
+          titleScore * 0.32 +
+          (titleScore >= 0.84 && hit.score >= 0.6 ? 0.08 : 0) +
+          (titleScore >= 0.9 && hit.score >= 0.45 ? 0.06 : 0)
         : hit.score;
     if (fused > bestFusedArtScore) {
       bestFusedArtScore = fused;
@@ -268,17 +309,37 @@ export function resolveCardAndPrinting(
     }
   }
 
-  // If Title OCR is super confident (>= 0.92) on an oracle not in top-K art hits (e.g. brutal art glare),
-  // fall back to that oracle's printings
+  // If Title OCR is super confident (>= 0.90 effective) on an oracle whose artwork still
+  // had low visual score (e.g. brutal art-box glare), fall back cleanly to that oracle
   const topTitle = titleMatches[0];
+  const topTitleEffective = topTitle ? topTitle.score * titleTrust : 0;
   let matchedOracleIdx = bestArtHit.oracleIdx;
   let candidatePrintings = tables.printingsByArt.get(bestArtHit.artIdx) ?? [];
   let cardArtConfidence = Math.min(0.995, Math.max(0, bestFusedArtScore));
 
-  if (topTitle && topTitle.score >= 0.92 && bestArtHit.score < 0.55) {
+  if (
+    topTitle &&
+    topTitleEffective >= 0.9 &&
+    bestArtHit.oracleIdx !== topTitle.oracleIdx &&
+    bestArtHit.score < 0.82
+  ) {
     matchedOracleIdx = topTitle.oracleIdx;
-    candidatePrintings = tables.printingsByOracle.get(matchedOracleIdx) ?? [];
-    cardArtConfidence = Math.min(0.96, topTitle.score * 0.95);
+    const rescuedArt =
+      signals.queryVector && signals.artVectorsIndex
+        ? findBestArtworkForOracle(
+            signals.queryVector,
+            matchedOracleIdx,
+            signals.artVectorsIndex,
+            tables,
+          )
+        : null;
+    if (rescuedArt) {
+      bestArtHit = rescuedArt;
+      candidatePrintings = tables.printingsByArt.get(rescuedArt.artIdx) ?? [];
+    } else {
+      candidatePrintings = tables.printingsByOracle.get(matchedOracleIdx) ?? [];
+    }
+    cardArtConfidence = Math.min(0.96, topTitleEffective * 0.95);
   }
 
   if (candidatePrintings.length === 0) {
@@ -392,7 +453,11 @@ export function resolveCardAndPrinting(
     let matchMethod: ScanMatchMethod;
 
     if (collectorScore >= 0.72) {
-      setScore = Math.min(1, collectorScore * 0.78 + symbolScore * 0.12 + tieScore * 0.1);
+      // When ONNX OCR matches BOTH set code & collector number cleanly (`collectorScore >= 0.88`),
+      // do not penalize a missing/glared expansion set symbol (e.g. borderless/promo/foil symbols).
+      const blended = collectorScore * 0.78 + symbolScore * 0.12 + tieScore * 0.1;
+      const strongCollector = collectorScore >= 0.88 ? Math.min(0.99, collectorScore * 0.94 + tieScore * 0.06) : blended;
+      setScore = Math.min(1, Math.max(blended, strongCollector));
       matchMethod = 'collector-code-ocr';
     } else if (symbolScore >= 0.65) {
       setScore = Math.min(1, symbolScore * 0.65 + collectorScore * 0.15 + tieScore * 0.2);
@@ -444,9 +509,9 @@ export interface ConsensusConfig {
 export const DEFAULT_CONSENSUS_CONFIG: ConsensusConfig = {
   windowSize: 5,
   requiredFrames: 3,
-  autoLockThreshold: 0.96,
+  autoLockThreshold: 0.92,
   autoLockMinMargin: 0.08,
-  cardDisambiguateThreshold: 0.88,
+  cardDisambiguateThreshold: 0.74,
   staleWindowMs: 2500,
 };
 
@@ -580,9 +645,16 @@ export class TemporalConsensusTracker {
     const finalConfidence = Math.min(0.995, avgPrintingConf + consensusBoost);
 
     const exactPrintingAgreed = bestPrinting.count >= this.cfg.requiredFrames;
+    const isUniquePrinting =
+      bestPrinting.bestFrame.primary.matchMethod === 'unique-printing' &&
+      bestPrinting.bestFrame.alternatives.length === 0;
+    const effectiveAutoLockThreshold = isUniquePrinting
+      ? Math.min(this.cfg.autoLockThreshold, 0.82)
+      : this.cfg.autoLockThreshold;
+
     const autoLocked =
       exactPrintingAgreed &&
-      finalConfidence >= this.cfg.autoLockThreshold &&
+      finalConfidence >= effectiveAutoLockThreshold &&
       bestPrinting.bestFrame.printingMargin >= this.cfg.autoLockMinMargin;
 
     const needsSetDisambiguation =

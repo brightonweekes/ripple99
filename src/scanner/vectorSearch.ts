@@ -28,6 +28,8 @@ export interface ArtworkSearchResult {
 export interface ScannerLookupTables {
   printingsByOracle: Map<number, number[]>;
   printingsByArt: Map<number, number[]>;
+  /** Maps each `oracleIdx` to its deduplicated `artIdx` entries for sub-ms OCR-guided art re-ranking. */
+  artworksByOracle: Map<number, number[]>;
   setSymbolIdxByCode: Map<string, number>;
   /** Trigram inverted index over lowercase alphanumeric card names -> oracleIdx[] */
   nameTrigrams: Map<string, Uint32Array>;
@@ -67,6 +69,7 @@ export function buildScannerLookupTables(
 ): ScannerLookupTables {
   const printingsByOracle = new Map<number, number[]>();
   const printingsByArt = new Map<number, number[]>();
+  const artworksByOracleSet = new Map<number, Set<number>>();
   const nPrintings = printingsIndex.oracleIdx.length;
 
   for (let p = 0; p < nPrintings; p++) {
@@ -86,6 +89,18 @@ export function buildScannerLookupTables(
       printingsByArt.set(aIdx, aList);
     }
     aList.push(p);
+
+    let artSet = artworksByOracleSet.get(oIdx);
+    if (!artSet) {
+      artSet = new Set<number>();
+      artworksByOracleSet.set(oIdx, artSet);
+    }
+    artSet.add(aIdx);
+  }
+
+  const artworksByOracle = new Map<number, number[]>();
+  for (const [oIdx, artSet] of artworksByOracleSet) {
+    artworksByOracle.set(oIdx, Array.from(artSet));
   }
 
   const setSymbolIdxByCode = new Map<string, number>();
@@ -122,9 +137,58 @@ export function buildScannerLookupTables(
   return {
     printingsByOracle,
     printingsByArt,
+    artworksByOracle,
     setSymbolIdxByCode,
     nameTrigrams,
     normalizedOracleNames,
+  };
+}
+
+/**
+ * Scores a query vector strictly against the artworks belonging to a single Oracle card
+ * (typically 1–10 artworks, `< 0.05 ms`). Used when Title Bar OCR rescues a glared/foiled
+ * card outside the global top-K so we STILL pick its exact art treatment (Borderless, Retro, etc.).
+ */
+export function findBestArtworkForOracle(
+  unitQuery: Float32Array,
+  oracleIdx: number,
+  artIndex: ScannerArtVectorsIndex,
+  tables: ScannerLookupTables,
+): ArtworkSearchHit | null {
+  const dim = artIndex.vectorDim;
+  if (unitQuery.length !== dim) return null;
+  const candidateArts = tables.artworksByOracle.get(oracleIdx);
+  if (!candidateArts || candidateArts.length === 0) return null;
+
+  const vectors = artIndex.vectors;
+  const artCount = artIndex.oracleIdx.length;
+  const inv127 = 1 / 127;
+
+  let bestArtIdx = -1;
+  let bestScore = -Infinity;
+
+  for (let c = 0; c < candidateArts.length; c++) {
+    const artIdx = candidateArts[c]!;
+    if (artIdx < 0 || artIdx >= artCount) continue;
+    const base = artIdx * dim;
+    let dot = 0;
+    for (let d = 0; d < dim; d++) {
+      dot += unitQuery[d]! * vectors[base + d]!;
+    }
+    const score = dot * inv127;
+    if (score > bestScore) {
+      bestScore = score;
+      bestArtIdx = artIdx;
+    }
+  }
+
+  if (bestArtIdx < 0) return null;
+  return {
+    artIdx: bestArtIdx,
+    oracleIdx: artIndex.oracleIdx[bestArtIdx]!,
+    representativePrintingIdx: artIndex.representativePrintingIdx[bestArtIdx]!,
+    faceIndex: artIndex.faceIndex[bestArtIdx]!,
+    score: bestScore,
   };
 }
 

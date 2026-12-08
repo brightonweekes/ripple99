@@ -6,6 +6,7 @@
  *   3. Expansion Set Symbol ROI (for pre-2014 / unreadable-bottom-line disambiguation)
  */
 
+import { alignOcrAlphabetToVocab } from './onnxModels.js';
 import type { ScannerPrintingsIndex } from './scannerBinaryCodec.js';
 import {
   extractTrigrams,
@@ -39,10 +40,15 @@ export interface CollectorMatchCandidate {
 
 /** Canonical ROIs on a rectified upright `360 x 504` MTG card. */
 export const CARD_TEXT_ROIS = {
-  titleBar: { x0: 0.06, y0: 0.048, x1: 0.78, y1: 0.122 },
+  titleBar: { x0: 0.06, y0: 0.044, x1: 0.79, y1: 0.122 },
   setSymbol: { x0: 0.825, y0: 0.555, x1: 0.935, y1: 0.635 },
+  /** Full M15+ bottom-left collector block (used for debug preview crops). */
   collectorLine: { x0: 0.03, y0: 0.915, x1: 0.46, y1: 0.99 },
-  copyrightLine: { x0: 0.2, y0: 0.91, x1: 0.85, y1: 0.985 },
+  /** Single-line upper M15+ collector strip (`0328 U` / `249/274 R`) for 1-line PP-OCR models. */
+  collectorTopLine: { x0: 0.03, y0: 0.913, x1: 0.41, y1: 0.957 },
+  /** Single-line lower M15+ collector strip (`CMM • EN` / `CMM ★ EN`) for 1-line PP-OCR models. */
+  collectorBottomLine: { x0: 0.03, y0: 0.948, x1: 0.44, y1: 0.992 },
+  copyrightLine: { x0: 0.14, y0: 0.915, x1: 0.86, y1: 0.985 },
   theListCorner: { x0: 0.032, y0: 0.922, x1: 0.105, y1: 0.978 },
 } as const;
 
@@ -283,9 +289,10 @@ export function parseCollectorLineTokens(rawOcrText: string): ParsedCollectorInf
     copyrightYear = Number.parseInt(yearMatches[yearMatches.length - 1]!, 10);
   }
 
-  // Split into clean tokens
+  // Split into clean tokens (also split glued rarity letter after 3-4 digit collector # like `0328U` -> `0328 U`)
   const tokens = text
     .replace(/[•·★*©™&|]+/g, ' ')
+    .replace(/\b([0-9oO]{3,4})([CURMSLP])\b/g, '$1 $2')
     .split(/[\s,]+/)
     .map((t) => t.trim())
     .filter(Boolean);
@@ -296,6 +303,24 @@ export function parseCollectorLineTokens(rawOcrText: string): ParsedCollectorInf
 
   for (const tok of tokens) {
     const lower = tok.toLowerCase();
+
+    // The List / Mystery Booster hyphenated collector numbers (`C19-221`, `EMA-42`, `MH2-123`)
+    if (/^[a-z0-9]{2,4}-[0-9oilsbz]{1,4}[a-z]?$/i.test(tok)) {
+      const normList = lower.replace(/-([0-9oilsbz]+)/, (_m, digits: string) =>
+        '-' +
+        normalizeCollectorNumber(
+          digits
+            .replace(/o/g, '0')
+            .replace(/[il]/g, '1')
+            .replace(/s/g, '5')
+            .replace(/b/g, '8')
+            .replace(/z/g, '2'),
+        ),
+      );
+      if (normList && !collectorNumberCandidates.includes(normList)) {
+        collectorNumberCandidates.push(normList);
+      }
+    }
 
     // Fraction format `249/274` or numeric/alphanumeric collector number (`0328`, `O328`, `123a`, `690★`)
     if (/^[0-9oilsbz]{1,4}(?:\/[0-9oilsbz]{1,4})?[a-z★†]?$/i.test(tok) && /\d/.test(tok.replace(/[oO]/g, '0'))) {
@@ -404,38 +429,65 @@ export function matchCollectorLineToCandidates(
 }
 
 /**
- * Standard greedy CTC decoder for PP-OCRv4 mobile ONNX recognition output logits
+ * Standard greedy CTC decoder for PP-OCRv4/v5 mobile ONNX recognition outputs
  * (`shape = [1, timeSteps, vocabSize]`, where index `0` is the CTC blank token).
+ *
+ * Automatically aligns `use_space_char` when `vocabSize === alphabet.length + 2` and
+ * handles both pre-softmaxed probabilities (`[0, 1]`, standard PP-OCR ONNX exports) and
+ * raw logits with numerically-stable softmax confidence scoring.
  */
 export function decodeCtcLogitsToText(
   logits: Float32Array,
   timeSteps: number,
   vocabSize: number,
   alphabet: readonly string[],
+  options: { offset?: number; useSpaceChar?: boolean } = {},
 ): { text: string; confidence: number } {
+  const effectiveAlphabet = alignOcrAlphabetToVocab(
+    alphabet,
+    vocabSize,
+    options.useSpaceChar ?? true,
+  );
+  const baseOffset = options.offset ?? 0;
+
   let prevIdx = 0;
   let text = '';
   let confSum = 0;
   let charCount = 0;
 
   for (let t = 0; t < timeSteps; t++) {
-    const rowOff = t * vocabSize;
+    const rowOff = baseOffset + t * vocabSize;
     let bestIdx = 0;
     let bestVal = logits[rowOff]!;
+    let minVal = bestVal;
+    let rowSum = bestVal;
+
     for (let c = 1; c < vocabSize; c++) {
       const v = logits[rowOff + c]!;
+      rowSum += v;
       if (v > bestVal) {
         bestVal = v;
         bestIdx = c;
       }
+      if (v < minVal) minVal = v;
     }
 
     if (bestIdx !== 0 && bestIdx !== prevIdx) {
-      const ch = alphabet[bestIdx - 1];
+      const ch = effectiveAlphabet[bestIdx - 1];
       if (ch !== undefined) {
         text += ch;
-        // Convert logit peak to approximate probability via bounded softmax estimate if unnormalized
-        confSum += bestVal >= 0 && bestVal <= 1 ? bestVal : 1 / (1 + Math.exp(-bestVal));
+        // Detect if the ONNX head already outputs softmax probabilities (non-negative, sum ~= 1)
+        let prob: number;
+        if (minVal >= -1e-4 && bestVal <= 1.0001 && Math.abs(rowSum - 1) < 0.05) {
+          prob = Math.max(0, Math.min(1, bestVal));
+        } else {
+          let expSum = 0;
+          for (let c = 0; c < vocabSize; c++) {
+            expSum += Math.exp(logits[rowOff + c]! - bestVal);
+          }
+          prob = expSum > 0 ? 1 / expSum : 0;
+        }
+        confSum += prob;
         charCount++;
       }
     }
@@ -446,4 +498,29 @@ export function decodeCtcLogitsToText(
     text: text.trim(),
     confidence: charCount > 0 ? confSum / charCount : 0,
   };
+}
+
+/**
+ * Decodes a batched CTC output tensor (`shape = [batchSize, timeSteps, vocabSize]`)
+ * into per-crop `{ text, confidence }` results.
+ */
+export function decodeBatchedCtcLogitsToTexts(
+  logits: Float32Array,
+  batchSize: number,
+  timeSteps: number,
+  vocabSize: number,
+  alphabet: readonly string[],
+  useSpaceChar = true,
+): Array<{ text: string; confidence: number }> {
+  const stride = timeSteps * vocabSize;
+  const results: Array<{ text: string; confidence: number }> = [];
+  for (let b = 0; b < batchSize; b++) {
+    results.push(
+      decodeCtcLogitsToText(logits, timeSteps, vocabSize, alphabet, {
+        offset: b * stride,
+        useSpaceChar,
+      }),
+    );
+  }
+  return results;
 }

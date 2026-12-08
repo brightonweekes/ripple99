@@ -11,6 +11,7 @@ export type ScannerAssetStage =
   | 'idle'
   | 'checking-manifest'
   | 'downloading-shards'
+  | 'loading-models'
   | 'loading-cache'
   | 'ready'
   | 'error';

@@ -35,7 +35,7 @@ export interface QualityThresholds {
 export const DEFAULT_QUALITY_THRESHOLDS: QualityThresholds = {
   minSharpness: 110,
   maxGlareRatio: 0.18,
-  minMeanLuminance: 36,
+  minMeanLuminance: 24,
 };
 
 export interface RectifiedCardResult {
@@ -114,6 +114,7 @@ export function assessFrameQuality(
   const sampleW = Math.min(120, roiW);
   const sampleH = Math.max(4, Math.round((sampleW / roiW) * roiH));
   const lum = new Float32Array(sampleW * sampleH);
+  const isGlare = new Uint8Array(sampleW * sampleH);
 
   let lumSum = 0;
   let glarePixels = 0;
@@ -128,31 +129,49 @@ export function assessFrameQuality(
       const g = image.data[idx + 1]!;
       const b = image.data[idx + 2]!;
       const y = 0.299 * r + 0.587 * g + 0.114 * b;
-      lum[sy * sampleW + sx] = y;
+      const sIdx = sy * sampleW + sx;
+      lum[sIdx] = y;
       lumSum += y;
 
       // Specular glare = near-clipped white luminance AND low chroma saturation
       const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
       const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
       if (y >= 246 && maxC - minC < 24) {
+        isGlare[sIdx] = 1;
         glarePixels++;
       }
     }
   }
 
-  // Discrete 2D Laplacian variance over interior samples
+  const meanLuminance = totalSamples > 0 ? lumSum / totalSamples : 0;
+  // Exposure-normalized sharpness gain so sharp cards in dim lamp lighting are not falsely rejected
+  // as blurry (Laplacian variance otherwise drops quadratically with luminance!).
+  const exposureGain = Math.min(2.8, Math.max(0.75, 128 / Math.max(32, meanLuminance)));
+
+  // Glare-masked 2D Laplacian variance over interior samples
   let lapSum = 0;
   let lapSqSum = 0;
   let lapCount = 0;
   for (let sy = 1; sy < sampleH - 1; sy++) {
     const row = sy * sampleW;
     for (let sx = 1; sx < sampleW - 1; sx++) {
+      const c = row + sx;
+      if (
+        isGlare[c] ||
+        isGlare[c - sampleW] ||
+        isGlare[c + sampleW] ||
+        isGlare[c - 1] ||
+        isGlare[c + 1]
+      ) {
+        continue;
+      }
       const lap =
-        4 * lum[row + sx]! -
-        lum[row - sampleW + sx]! -
-        lum[row + sampleW + sx]! -
-        lum[row + sx - 1]! -
-        lum[row + sx + 1]!;
+        (4 * lum[c]! -
+          lum[c - sampleW]! -
+          lum[c + sampleW]! -
+          lum[c - 1]! -
+          lum[c + 1]!) *
+        exposureGain;
       lapSum += lap;
       lapSqSum += lap * lap;
       lapCount++;
@@ -162,7 +181,6 @@ export function assessFrameQuality(
   const lapMean = lapCount > 0 ? lapSum / lapCount : 0;
   const sharpness = lapCount > 0 ? Math.max(0, lapSqSum / lapCount - lapMean * lapMean) : 0;
   const glareRatio = totalSamples > 0 ? glarePixels / totalSamples : 0;
-  const meanLuminance = totalSamples > 0 ? lumSum / totalSamples : 0;
 
   const isTooDark = meanLuminance < thresholds.minMeanLuminance;
   const isBlurry = sharpness < thresholds.minSharpness;
@@ -184,6 +202,10 @@ export function assessFrameQuality(
   };
 }
 
+interface WeightedEdgePoint extends Point2D {
+  weight: number;
+}
+
 interface FittedLine {
   /** For horizontal lines (`isVertical === false`): `y = slope * x + intercept`.
    *  For vertical lines (`isVertical === true`): `x = slope * y + intercept`. */
@@ -194,12 +216,12 @@ interface FittedLine {
 }
 
 /**
- * Robust deterministic RANSAC-style 2-point line fitter (immune to fingers/glare blocking
- * part of a card border). Evaluates deterministic sample pairs and refits via least squares
- * on all inliers within `inlierTol` pixels.
+ * Robust deterministic gradient-weighted RANSAC 2-point line fitter (immune to fingers,
+ * specular glare, or wood-grain table speckles blocking part of a card border).
+ * Refits via weighted least squares on all inliers within `inlierTol` pixels.
  */
 function fitRobustLine(
-  points: readonly Point2D[],
+  points: readonly WeightedEdgePoint[],
   isVertical: boolean,
   inlierTol = 2.0,
   maxSlope = 0.45,
@@ -207,12 +229,13 @@ function fitRobustLine(
   const n = points.length;
   if (n < 6) return null;
 
+  let bestScore = 0;
   let bestInliers = 0;
   let bestSlope = 0;
   let bestIntercept = 0;
 
   // Evaluate deterministic strided pairs covering the full span
-  const step = Math.max(1, Math.floor(n / 18));
+  const step = Math.max(1, Math.floor(n / 20));
   for (let i = 0; i < n; i += step) {
     const p1 = points[i]!;
     const a1 = isVertical ? p1.y : p1.x;
@@ -229,16 +252,20 @@ function fitRobustLine(
       const intercept = b1 - slope * a1;
 
       let inliers = 0;
+      let weightedSupport = 0;
       for (let k = 0; k < n; k++) {
         const pk = points[k]!;
         const ak = isVertical ? pk.y : pk.x;
         const bk = isVertical ? pk.x : pk.y;
-        if (Math.abs(bk - (slope * ak + intercept)) <= inlierTol) {
+        const dist = Math.abs(bk - (slope * ak + intercept));
+        if (dist <= inlierTol) {
           inliers++;
+          weightedSupport += pk.weight * (1 - (dist / (inlierTol + 0.5)) * 0.35);
         }
       }
 
-      if (inliers > bestInliers) {
+      if (weightedSupport > bestScore) {
+        bestScore = weightedSupport;
         bestInliers = inliers;
         bestSlope = slope;
         bestIntercept = intercept;
@@ -246,11 +273,12 @@ function fitRobustLine(
     }
   }
 
-  if (bestInliers < Math.max(5, Math.floor(n * 0.3))) {
+  if (bestInliers < Math.max(5, Math.floor(n * 0.28))) {
     return null;
   }
 
-  // Ordinary least-squares refinement over all inliers
+  // Gradient-weighted least-squares refinement over all inliers
+  let sumW = 0;
   let sumA = 0;
   let sumB = 0;
   let sumAA = 0;
@@ -262,21 +290,23 @@ function fitRobustLine(
     const ak = isVertical ? pk.y : pk.x;
     const bk = isVertical ? pk.x : pk.y;
     if (Math.abs(bk - (bestSlope * ak + bestIntercept)) <= inlierTol) {
-      sumA += ak;
-      sumB += bk;
-      sumAA += ak * ak;
-      sumAB += ak * bk;
+      const w = pk.weight;
+      sumW += w;
+      sumA += w * ak;
+      sumB += w * bk;
+      sumAA += w * ak * ak;
+      sumAB += w * ak * bk;
       count++;
     }
   }
 
-  const denom = count * sumAA - sumA * sumA;
+  const denom = sumW * sumAA - sumA * sumA;
   if (Math.abs(denom) < 1e-6) {
     return { slope: bestSlope, intercept: bestIntercept, inliers: bestInliers, totalSamples: n };
   }
 
-  const slope = (count * sumAB - sumA * sumB) / denom;
-  const intercept = (sumB - slope * sumA) / count;
+  const slope = (sumW * sumAB - sumA * sumB) / denom;
+  const intercept = (sumB - slope * sumA) / sumW;
   if (Math.abs(slope) > maxSlope) {
     return { slope: bestSlope, intercept: bestIntercept, inliers: bestInliers, totalSamples: n };
   }
@@ -348,67 +378,117 @@ export function detectCardQuad(image: RgbaImageData, guideRect?: GuideRect): Car
   const searchH = sy1 - sy0;
   if (searchW < 32 || searchH < 32) return fallback;
 
-  // Downscale search window to a fast working grid (~160px wide)
+  // Downscale search window to a fast working grid (~160px wide) preserving R/G/B channels
+  // so colored sleeves on equal-luminance wooden tables/playmats produce strong gradients!
   const workW = Math.min(160, searchW);
   const workH = Math.max(32, Math.round((workW / searchW) * searchH));
   const scaleX = searchW / workW;
   const scaleY = searchH / workH;
 
-  const gray = new Float32Array(workW * workH);
+  const workN = workW * workH;
+  const chR = new Float32Array(workN);
+  const chG = new Float32Array(workN);
+  const chB = new Float32Array(workN);
   for (let y = 0; y < workH; y++) {
     const py = Math.min(image.height - 1, sy0 + Math.floor(((y + 0.5) * searchH) / workH));
+    const rowOff = y * workW;
     for (let x = 0; x < workW; x++) {
       const px = Math.min(image.width - 1, sx0 + Math.floor(((x + 0.5) * searchW) / workW));
       const idx = (py * image.width + px) * 4;
-      gray[y * workW + x] =
-        0.299 * image.data[idx]! + 0.587 * image.data[idx + 1]! + 0.114 * image.data[idx + 2]!;
+      chR[rowOff + x] = image.data[idx]!;
+      chG[rowOff + x] = image.data[idx + 1]!;
+      chB[rowOff + x] = image.data[idx + 2]!;
     }
   }
 
-  // Light 3x3 Gaussian blur to suppress sensor noise before Sobel
-  const blurred = new Float32Array(workW * workH);
-  for (let y = 1; y < workH - 1; y++) {
-    const row = y * workW;
-    for (let x = 1; x < workW - 1; x++) {
-      blurred[row + x] =
-        (gray[row - workW + x - 1]! +
-          2 * gray[row - workW + x]! +
-          gray[row - workW + x + 1]! +
-          2 * gray[row + x - 1]! +
-          4 * gray[row + x]! +
-          2 * gray[row + x + 1]! +
-          gray[row + workW + x - 1]! +
-          2 * gray[row + workW + x]! +
-          gray[row + workW + x + 1]!) /
-        16;
+  // Light 3x3 Gaussian blur per channel to suppress sensor noise before multi-channel Sobel
+  const blurChannel = (srcCh: Float32Array): Float32Array => {
+    const dst = new Float32Array(workN);
+    for (let y = 1; y < workH - 1; y++) {
+      const row = y * workW;
+      for (let x = 1; x < workW - 1; x++) {
+        dst[row + x] =
+          (srcCh[row - workW + x - 1]! +
+            2 * srcCh[row - workW + x]! +
+            srcCh[row - workW + x + 1]! +
+            2 * srcCh[row + x - 1]! +
+            4 * srcCh[row + x]! +
+            2 * srcCh[row + x + 1]! +
+            srcCh[row + workW + x - 1]! +
+            2 * srcCh[row + workW + x]! +
+            srcCh[row + workW + x + 1]!) *
+          0.0625;
+      }
     }
-  }
+    return dst;
+  };
 
-  // Directional Sobel magnitudes
-  const absGx = new Float32Array(workW * workH);
-  const absGy = new Float32Array(workW * workH);
+  const bR = blurChannel(chR);
+  const bG = blurChannel(chG);
+  const bB = blurChannel(chB);
+
+  // Multi-channel directional Sobel magnitudes (`max(|dR|, |dG|, |dB|)`)
+  const absGx = new Float32Array(workN);
+  const absGy = new Float32Array(workN);
   let maxGrad = 0;
 
   for (let y = 2; y < workH - 2; y++) {
     const row = y * workW;
+    const rowUp = row - workW;
+    const rowDn = row + workW;
     for (let x = 2; x < workW - 2; x++) {
-      const gx =
-        -blurred[row - workW + x - 1]! +
-        blurred[row - workW + x + 1]! -
-        2 * blurred[row + x - 1]! +
-        2 * blurred[row + x + 1]! -
-        blurred[row + workW + x - 1]! +
-        blurred[row + workW + x + 1]!;
-      const gy =
-        -blurred[row - workW + x - 1]! -
-        2 * blurred[row - workW + x]! -
-        blurred[row - workW + x + 1]! +
-        blurred[row + workW + x - 1]! +
-        2 * blurred[row + workW + x]! +
-        blurred[row + workW + x + 1]!;
+      const gxR = Math.abs(
+        -bR[rowUp + x - 1]! +
+          bR[rowUp + x + 1]! -
+          2 * bR[row + x - 1]! +
+          2 * bR[row + x + 1]! -
+          bR[rowDn + x - 1]! +
+          bR[rowDn + x + 1]!,
+      );
+      const gxG = Math.abs(
+        -bG[rowUp + x - 1]! +
+          bG[rowUp + x + 1]! -
+          2 * bG[row + x - 1]! +
+          2 * bG[row + x + 1]! -
+          bG[rowDn + x - 1]! +
+          bG[rowDn + x + 1]!,
+      );
+      const gxB = Math.abs(
+        -bB[rowUp + x - 1]! +
+          bB[rowUp + x + 1]! -
+          2 * bB[row + x - 1]! +
+          2 * bB[row + x + 1]! -
+          bB[rowDn + x - 1]! +
+          bB[rowDn + x + 1]!,
+      );
 
-      const ax = Math.abs(gx);
-      const ay = Math.abs(gy);
+      const gyR = Math.abs(
+        -bR[rowUp + x - 1]! -
+          2 * bR[rowUp + x]! -
+          bR[rowUp + x + 1]! +
+          bR[rowDn + x - 1]! +
+          2 * bR[rowDn + x]! +
+          bR[rowDn + x + 1]!,
+      );
+      const gyG = Math.abs(
+        -bG[rowUp + x - 1]! -
+          2 * bG[rowUp + x]! -
+          bG[rowUp + x + 1]! +
+          bG[rowDn + x - 1]! +
+          2 * bG[rowDn + x]! +
+          bG[rowDn + x + 1]!,
+      );
+      const gyB = Math.abs(
+        -bB[rowUp + x - 1]! -
+          2 * bB[rowUp + x]! -
+          bB[rowUp + x + 1]! +
+          bB[rowDn + x - 1]! +
+          2 * bB[rowDn + x]! +
+          bB[rowDn + x + 1]!,
+      );
+
+      const ax = gxR > gxG ? (gxR > gxB ? gxR : gxB) : gxG > gxB ? gxG : gxB;
+      const ay = gyR > gyG ? (gyR > gyB ? gyR : gyB) : gyG > gyB ? gyG : gyB;
       absGx[row + x] = ax;
       absGy[row + x] = ay;
       if (ax > maxGrad) maxGrad = ax;
@@ -416,8 +496,7 @@ export function detectCardQuad(image: RgbaImageData, guideRect?: GuideRect): Car
     }
   }
 
-  if (maxGrad < 28) return fallback;
-  const edgeThreshold = Math.max(24, maxGrad * 0.22);
+  if (maxGrad < 22) return fallback;
 
   // Expected card bands in working coordinates
   const gX0 = (guide.x - sx0) / scaleX;
@@ -425,25 +504,61 @@ export function detectCardQuad(image: RgbaImageData, guideRect?: GuideRect): Car
   const gW = guide.width / scaleX;
   const gH = guide.height / scaleY;
 
-  const topPts: Point2D[] = [];
-  const bottomPts: Point2D[] = [];
-  const leftPts: Point2D[] = [];
-  const rightPts: Point2D[] = [];
-
-  // Scan outer-to-inner along columns to find the outermost strong horizontal edges (top & bottom card borders)
   const colStart = Math.max(3, Math.floor(gX0 + gW * 0.12));
   const colEnd = Math.min(workW - 4, Math.ceil(gX0 + gW * 0.88));
   const topSearchEnd = Math.min(workH - 4, Math.floor(gY0 + gH * 0.28));
   const botSearchStart = Math.max(3, Math.ceil(gY0 + gH * 0.72));
 
+  const rowStart = Math.max(3, Math.floor(gY0 + gH * 0.12));
+  const rowEnd = Math.min(workH - 4, Math.ceil(gY0 + gH * 0.88));
+  const leftSearchEnd = Math.min(workW - 4, Math.floor(gX0 + gW * 0.28));
+  const rightSearchStart = Math.max(3, Math.ceil(gX0 + gW * 0.72));
+
+  // Per-band adaptive edge threshold: prevents a bright glare spot or uneven shadow on one
+  // side of the frame from raising the threshold and blinding the dim opposite card border!
+  const computeBandThreshold = (
+    x0: number,
+    x1: number,
+    y0: number,
+    y1: number,
+    gradBuf: Float32Array,
+  ): number => {
+    let localPeak = 0;
+    let sum = 0;
+    let count = 0;
+    for (let y = y0; y <= y1; y += 2) {
+      const row = y * workW;
+      for (let x = x0; x <= x1; x += 2) {
+        const g = gradBuf[row + x]!;
+        if (g > localPeak) localPeak = g;
+        sum += g;
+        count++;
+      }
+    }
+    if (localPeak < 20) return 22;
+    const bandMean = count > 0 ? sum / count : 0;
+    return Math.max(18, Math.min(localPeak * 0.28, Math.max(bandMean * 1.9, localPeak * 0.18)));
+  };
+
+  const topThresh = computeBandThreshold(colStart, colEnd, 2, topSearchEnd, absGy);
+  const botThresh = computeBandThreshold(colStart, colEnd, botSearchStart, workH - 3, absGy);
+  const leftThresh = computeBandThreshold(2, leftSearchEnd, rowStart, rowEnd, absGx);
+  const rightThresh = computeBandThreshold(rightSearchStart, workW - 3, rowStart, rowEnd, absGx);
+
+  const topPts: WeightedEdgePoint[] = [];
+  const bottomPts: WeightedEdgePoint[] = [];
+  const leftPts: WeightedEdgePoint[] = [];
+  const rightPts: WeightedEdgePoint[] = [];
+
+  // Scan outer-to-inner along columns to find the outermost strong horizontal edges (top & bottom card borders)
   for (let x = colStart; x <= colEnd; x += 2) {
     // Top edge: first strong horizontal gradient moving downward from outer search boundary
     let bestTopY = -1;
-    let bestTopG = edgeThreshold;
+    let bestTopG = topThresh;
     for (let y = 2; y <= topSearchEnd; y++) {
       const idx = y * workW + x;
       const ay = absGy[idx]!;
-      if (ay > bestTopG && ay > absGx[idx]! * 1.15) {
+      if (ay > bestTopG && ay > absGx[idx]! * 1.1) {
         // Walk to local peak within next 3 pixels
         let peakY = y;
         let peakG = ay;
@@ -459,15 +574,15 @@ export function detectCardQuad(image: RgbaImageData, guideRect?: GuideRect): Car
         break;
       }
     }
-    if (bestTopY >= 0) topPts.push({ x, y: bestTopY });
+    if (bestTopY >= 0) topPts.push({ x, y: bestTopY, weight: Math.min(4, bestTopG / topThresh) });
 
     // Bottom edge: first strong horizontal gradient moving upward from bottom boundary
     let bestBotY = -1;
-    let bestBotG = edgeThreshold;
+    let bestBotG = botThresh;
     for (let y = workH - 3; y >= botSearchStart; y--) {
       const idx = y * workW + x;
       const ay = absGy[idx]!;
-      if (ay > bestBotG && ay > absGx[idx]! * 1.15) {
+      if (ay > bestBotG && ay > absGx[idx]! * 1.1) {
         let peakY = y;
         let peakG = ay;
         for (let dy = 1; dy <= 3 && y - dy >= botSearchStart; dy++) {
@@ -482,22 +597,17 @@ export function detectCardQuad(image: RgbaImageData, guideRect?: GuideRect): Car
         break;
       }
     }
-    if (bestBotY >= 0) bottomPts.push({ x, y: bestBotY });
+    if (bestBotY >= 0) bottomPts.push({ x, y: bestBotY, weight: Math.min(4, bestBotG / botThresh) });
   }
 
   // Scan outer-to-inner along rows for left & right vertical borders
-  const rowStart = Math.max(3, Math.floor(gY0 + gH * 0.12));
-  const rowEnd = Math.min(workH - 4, Math.ceil(gY0 + gH * 0.88));
-  const leftSearchEnd = Math.min(workW - 4, Math.floor(gX0 + gW * 0.28));
-  const rightSearchStart = Math.max(3, Math.ceil(gX0 + gW * 0.72));
-
   for (let y = rowStart; y <= rowEnd; y += 2) {
     const row = y * workW;
     let bestLeftX = -1;
-    let bestLeftG = edgeThreshold;
+    let bestLeftG = leftThresh;
     for (let x = 2; x <= leftSearchEnd; x++) {
       const ax = absGx[row + x]!;
-      if (ax > bestLeftG && ax > absGy[row + x]! * 1.15) {
+      if (ax > bestLeftG && ax > absGy[row + x]! * 1.1) {
         let peakX = x;
         let peakG = ax;
         for (let dx = 1; dx <= 3 && x + dx <= leftSearchEnd; dx++) {
@@ -512,13 +622,13 @@ export function detectCardQuad(image: RgbaImageData, guideRect?: GuideRect): Car
         break;
       }
     }
-    if (bestLeftX >= 0) leftPts.push({ x: bestLeftX, y });
+    if (bestLeftX >= 0) leftPts.push({ x: bestLeftX, y, weight: Math.min(4, bestLeftG / leftThresh) });
 
     let bestRightX = -1;
-    let bestRightG = edgeThreshold;
+    let bestRightG = rightThresh;
     for (let x = workW - 3; x >= rightSearchStart; x--) {
       const ax = absGx[row + x]!;
-      if (ax > bestRightG && ax > absGy[row + x]! * 1.15) {
+      if (ax > bestRightG && ax > absGy[row + x]! * 1.1) {
         let peakX = x;
         let peakG = ax;
         for (let dx = 1; dx <= 3 && x - dx >= rightSearchStart; dx++) {
@@ -533,7 +643,7 @@ export function detectCardQuad(image: RgbaImageData, guideRect?: GuideRect): Car
         break;
       }
     }
-    if (bestRightX >= 0) rightPts.push({ x: bestRightX, y });
+    if (bestRightX >= 0) rightPts.push({ x: bestRightX, y, weight: Math.min(4, bestRightG / rightThresh) });
   }
 
   const topLine = fitRobustLine(topPts, false);
@@ -840,10 +950,13 @@ function clampByte(v: number): number {
 }
 
 /**
- * Normalizes illumination and color temperature on a rectified card image:
- *   1. Trimmed Gray-World white balance (ignores pure black borders & white glare pixels)
- *   2. Tiled CLAHE (Contrast Limited Adaptive Histogram Equalization) on luminance `Y`
- *      with smooth bilinear inter-tile blending and chroma preservation.
+ * Normalizes illumination and color temperature on a rectified MTG card image:
+ *   1. MTG-Color-Preserving Neutral-Pixel White Balance (estimates lamp color temperature
+ *      from low-saturation neutral regions like text boxes & borders so Mono-Red/Blue/Green
+ *      cards retain authentic mana colors while neutralizing 2700K tungsten / 6500K LED casts)
+ *   2. Adaptive Exposure Gamma + Specular Highlight Roll-Off (lifts dim-lamp shadows &
+ *      compresses blown-out sleeve glare hotspots)
+ *   3. Adaptive Tiled CLAHE on luminance `Y` with smooth bilinear inter-tile blending
  */
 export function normalizeCardLighting(
   src: RgbaImageData,
@@ -853,14 +966,19 @@ export function normalizeCardLighting(
   const n = width * height;
   const tiles = Math.max(2, Math.min(16, options.tiles ?? 8));
   const clipMultiplier = Math.max(1.0, options.clipLimit ?? 2.2);
-  const strength = Math.min(1, Math.max(0, options.claheStrength ?? 0.72));
   const [minGain, maxGain] = options.whiteBalanceClamp ?? [0.75, 1.35];
 
-  // 1. Trimmed Gray-World white balance (skip dark borders < 24 and glare highlights > 242)
+  // 1. Estimate illuminant preferentially from low-saturation neutral pixels (text box/parchment),
+  //    falling back to trimmed Gray-World when a borderless full-art card has few neutral pixels.
+  let neutR = 0;
+  let neutG = 0;
+  let neutB = 0;
+  let neutCount = 0;
   let sumR = 0;
   let sumG = 0;
   let sumB = 0;
   let validCount = 0;
+  let lumTotal = 0;
 
   for (let i = 0; i < n; i++) {
     const off = i * 4;
@@ -868,27 +986,65 @@ export function normalizeCardLighting(
     const g = data[off + 1]!;
     const b = data[off + 2]!;
     const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    lumTotal += lum;
     if (lum >= 24 && lum <= 242) {
       sumR += r;
       sumG += g;
       sumB += b;
       validCount++;
+      const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+      const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
+      if (lum >= 85 && lum <= 236 && maxC - minC <= 46) {
+        neutR += r;
+        neutG += g;
+        neutB += b;
+        neutCount++;
+      }
     }
   }
 
   let rGain = 1;
   let gGain = 1;
   let bGain = 1;
-  if (validCount > 32) {
-    const avgR = sumR / validCount;
-    const avgG = sumG / validCount;
-    const avgB = sumB / validCount;
+  const useNeutral = neutCount >= Math.max(64, n * 0.03);
+  const wbCount = useNeutral ? neutCount : validCount;
+  if (wbCount > 32) {
+    const avgR = (useNeutral ? neutR : sumR) / wbCount;
+    const avgG = (useNeutral ? neutG : sumG) / wbCount;
+    const avgB = (useNeutral ? neutB : sumB) / wbCount;
     const grayTarget = (avgR + avgG + avgB) / 3;
     const clampGain = (g: number) => Math.min(maxGain, Math.max(minGain, g));
     rGain = clampGain(grayTarget / Math.max(1, avgR));
     gGain = clampGain(grayTarget / Math.max(1, avgG));
     bGain = clampGain(grayTarget / Math.max(1, avgB));
   }
+
+  // Adaptive exposure gamma LUT: lifts dim-lamp shadows & gently tames overexposed highlights
+  const rawMeanLum = n > 0 ? lumTotal / n : 128;
+  let gamma = 1.0;
+  if (rawMeanLum < 100) {
+    gamma = Math.max(0.62, 1 - ((100 - rawMeanLum) / 100) * 0.42);
+  } else if (rawMeanLum > 175) {
+    gamma = Math.min(1.22, 1 + ((rawMeanLum - 175) / 80) * 0.22);
+  }
+  const gammaLut = new Float32Array(256);
+  for (let v = 0; v < 256; v++) {
+    let mapped = gamma === 1 ? v : Math.pow(v / 255, gamma) * 255;
+    // Soft-knee specular highlight compression above 228 so sleeve glare doesn't clip harshly
+    if (mapped > 228) {
+      mapped = 228 + (mapped - 228) * 0.55;
+    }
+    gammaLut[v] = mapped;
+  }
+
+  // Adaptive CLAHE blend strength: gentler on clean daylight/studio scans (matches Scryfall
+  // distribution closely for neural vision!), stronger on dim/hazed frames to recover detail.
+  const strength =
+    options.claheStrength !== undefined
+      ? Math.min(1, Math.max(0, options.claheStrength))
+      : rawMeanLum < 92 || rawMeanLum > 175
+        ? 0.72
+        : 0.48;
 
   // Convert white-balanced RGB -> Y (luminance byte), Cb, Cr
   const yBuf = new Uint8Array(n);
@@ -900,8 +1056,8 @@ export function normalizeCardLighting(
     const r = Math.min(255, data[off]! * rGain);
     const g = Math.min(255, data[off + 1]! * gGain);
     const b = Math.min(255, data[off + 2]! * bGain);
-    const y = 0.299 * r + 0.587 * g + 0.114 * b;
-    yBuf[i] = clampByte(y);
+    const yRaw = clampByte(0.299 * r + 0.587 * g + 0.114 * b);
+    yBuf[i] = clampByte(gammaLut[yRaw]!);
     cbBuf[i] = -0.168736 * r - 0.331264 * g + 0.5 * b;
     crBuf[i] = 0.5 * r - 0.418688 * g - 0.081312 * b;
   }

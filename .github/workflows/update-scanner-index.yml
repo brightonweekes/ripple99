@@ -57,11 +57,15 @@ jobs:
         if: steps.check_r2.outputs.enabled == 'true'
         run: npm ci
 
+      - name: Provision ONNX models and ORT WASM runtime
+        if: steps.check_r2.outputs.enabled == 'true'
+        run: npm run setup:scanner-models -- --vision=mobileclip-s0 --ocr=ppocr-v4-en
+
       - name: Build incremental scanner binary shards
         if: steps.check_r2.outputs.enabled == 'true'
-        run: npm run build:scanner
+        run: npm run build:scanner -- --model=public/scanner-data/models/vision-encoder-int8.onnx
 
-      - name: Upload scanner binary shards to Cloudflare R2
+      - name: Upload scanner binary shards and ONNX assets to Cloudflare R2
         if: steps.check_r2.outputs.enabled == 'true'
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -74,6 +78,10 @@ jobs:
           aws s3 cp public/scanner-data/scanner-art-vectors.bin "s3://${R2_BUCKET}/scanner-art-vectors.bin" \
             --endpoint-url "$R2_ENDPOINT" --cache-control "public, max-age=31536000, immutable"
           aws s3 cp public/scanner-data/scanner-set-symbols.bin "s3://${R2_BUCKET}/scanner-set-symbols.bin" \
+            --endpoint-url "$R2_ENDPOINT" --cache-control "public, max-age=31536000, immutable"
+          aws s3 sync public/scanner-data/models "s3://${R2_BUCKET}/models" \
+            --endpoint-url "$R2_ENDPOINT" --cache-control "public, max-age=31536000, immutable"
+          aws s3 sync public/scanner-data/wasm "s3://${R2_BUCKET}/wasm" \
             --endpoint-url "$R2_ENDPOINT" --cache-control "public, max-age=31536000, immutable"
           aws s3 cp public/scanner-data/scanner-manifest.json "s3://${R2_BUCKET}/scanner-manifest.json" \
             --endpoint-url "$R2_ENDPOINT" --cache-control "public, max-age=60, must-revalidate"

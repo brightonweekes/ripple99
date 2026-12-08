@@ -21,11 +21,15 @@ public/scanner-data/
   scanner-art-vectors.bin
   scanner-set-symbols.bin
   models/
+    models-manifest.json
     vision-encoder-int8.onnx
     ocr-rec-int8.onnx
     ocr-dict.txt
   wasm/
     ort-wasm-simd-threaded.wasm
+    ort-wasm-simd-threaded.mjs
+    ort-wasm-simd-threaded.jsep.wasm
+    ort-wasm-simd-threaded.jsep.mjs
 ```
 
 ---
@@ -109,23 +113,28 @@ To empirically verify **>= 99.5% accuracy (<= 1 error per 200 cards)** on your o
 
 ---
 
-## 4. Upgrading to Quantized ONNX Vision & Mobile OCR (Tuning Loop)
+## 4. Local AI ONNX Vision & Mobile OCR Setup (Turnkey)
 
-Out of the box, Ripple99 runs with its zero-dependency dual-region visual descriptor (`descriptor-dual-128d-v1`) + set-symbol & border disambiguators. To clear **>= 99.5%** across harsh glare, foils, and 100+ reprint staples:
+Ripple99 supports a hybrid client-side AI pipeline combining **quantized ONNX Vision** (MobileCLIP-S0 INT8 by default, or DINOv2-Small INT8 for maximum glare invariance) + **smart cascaded PP-OCRv4/v5 Mobile OCR** (title bar verification + batched dual-line M15+ collector code OCR + pre-2015 copyright year fallback) + **lighting-resilient multi-channel CV geometry**:
 
-1. **Place Quantized ONNX Models & ORT WASM Runtime in `public/scanner-data/` (and your R2 bucket):**
-   * `models/vision-encoder-int8.onnx` — INT8 MobileCLIP / DINOv2-small image encoder (`1×3×224×224` NCHW Float32 input → embedding vector; automatically projected deterministically to 128-dim INT8).
-   * `models/ocr-rec-int8.onnx` + `models/ocr-dict.txt` — INT8 PP-OCRv4 mobile recognition model (`1×3×48×W` NCHW Float32 input → CTC logits) + line-delimited character dictionary.
-   * `wasm/ort-wasm-simd-threaded.wasm` (copied from `node_modules/onnxruntime-web/dist/` — note `vite.config.ts` uses `onnxruntime-web-use-extern-wasm` so this file is served lazily from R2 / `/scanner-data/wasm/` rather than bundled into Cloudflare Pages' 25 MiB limit).
-
-2. **Re-Embed the Artwork Index with Your ONNX Vision Model:**
+1. **Provision Local ONNX Models & ORT WASM Runtimes in One Command:**
    ```bash
-   npm run build:scanner -- --onnx-model=public/scanner-data/models/vision-encoder-int8.onnx --model-id=mobileclip-s0-int8-v1
+   npm run setup:scanner-models
    ```
-   The incremental disk cache automatically invalidates on `--model-id` changes and checkpoints every 500 artworks.
+   This stages:
+   * `wasm/ort-wasm-simd-threaded.{wasm,mjs}` (~14.8 MB WASM-only for non-WebGPU mobile devices) and `wasm/ort-wasm-simd-threaded.jsep.{wasm,mjs}` (WebGPU + WASM SIMD) directly from `node_modules/onnxruntime-web/dist/`.
+   * `models/vision-encoder-int8.onnx` — Quantized INT8 **MobileCLIP-S0** (`--vision=mobileclip-s0`, ~12 MB, fastest on mobile WASM SIMD + WebGPU) or **DINOv2-Small** (`--vision=dinov2-small`, ~22 MB, CLS + patch-mean pooling for extreme glare).
+   * `models/ocr-rec-int8.onnx` + `models/ocr-dict.txt` — **PP-OCRv4/v5 English Mobile Recognition** (~10 MB) for single-line Title Bar and split dual-line M15+ collector code (`0328 U` / `CMM ★ EN`) recognition.
+   * `models/models-manifest.json` — Verified input shapes, channel order, normalization stats, and SHA-256 hashes (self-tested live in `onnxruntime-web`).
+
+2. **Re-Embed the Artwork Index with Your Local ONNX Vision Model:**
+   ```bash
+   npm run build:scanner -- --model=public/scanner-data/models/vision-encoder-int8.onnx
+   ```
+   *(Both `--model=` and `--onnx-model=` are accepted. The incremental disk cache automatically reads `models/models-manifest.json`, invalidates on `modelId` changes, and checkpoints every 500 artworks.)*
 
 3. **Iterate on Any Remaining Misses:**
-   * *Quad alignment misses (`*-overlay.png`):* Adjust edge thresholds in `src/scanner/cardGeometry.ts`.
-   * *Collector-code misreads (`*-collector.png`):* Adjust `CARD_TEXT_ROIS.collectorLine` padding or character-confusion weights in `src/scanner/ocrPostProcess.ts`.
-   * *False auto-locks (> 0.5%):* Tighten `autoLockScore` / `autoLockMargin` in `src/scanner/setDisambiguator.ts` so ambiguous vintage/reprint cards present the 1-tap disambiguator strip instead of guessing.
+   * *Quad alignment misses (`*-overlay.png`):* Adjust per-band edge thresholds in `src/scanner/cardGeometry.ts`.
+   * *Collector-code misreads (`*-collector.png`):* Adjust `CARD_TEXT_ROIS.collectorTopLine` / `collectorBottomLine` or character-confusion weights in `src/scanner/ocrPostProcess.ts`.
+   * *False auto-locks (> 0.5%):* Tighten `autoLockThreshold` / `autoLockMinMargin` in `src/scanner/setDisambiguator.ts` so ambiguous vintage/reprint cards present the 1-tap disambiguator strip instead of guessing.
    * Re-run `npm run benchmark:scanner -- --fail-below-target` until the gate prints **PASS**.

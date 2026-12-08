@@ -20,6 +20,7 @@ export const SCANNER_ASSET_PATHS = {
   printings: 'scanner-printings.bin',
   artVectors: 'scanner-art-vectors.bin',
   setSymbols: 'scanner-set-symbols.bin',
+  modelsManifest: 'models/models-manifest.json',
   visionModel: 'models/vision-encoder-int8.onnx',
   ocrModel: 'models/ocr-rec-int8.onnx',
   ocrDict: 'models/ocr-dict.txt',

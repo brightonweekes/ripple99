@@ -41,6 +41,8 @@ export interface BuildScannerIndexOptions {
   modelPath?: string;
   modelId?: string;
   concurrency?: number;
+  batchSize?: number;
+  threads?: number;
   limitPrintings?: number;
   skipEmbeddings?: boolean;
   /** Optional in-memory printing records override (primarily for tests/benchmarks). */
@@ -247,27 +249,42 @@ export async function buildScannerIndex(
     (options.modelPath
       ? await createOnnxCardEmbedder({
           modelPath: options.modelPath,
-          modelId: options.modelId ?? path.basename(options.modelPath, '.onnx'),
+          modelId: options.modelId,
+          batchSize: options.batchSize,
+          threads: options.threads,
         })
       : createDescriptorCardEmbedder());
 
   try {
-    console.log(`3. Computing artwork vectors incrementally (${embedder.modelId})...`);
+    const backendNote = embedder.backendLabel ? ` via ${embedder.backendLabel}` : '';
+    console.log(`3. Computing artwork vectors incrementally (${embedder.modelId}${backendNote})...`);
     const artCachePath = path.join(
       cacheDir,
       `scanner-art-cache-${slugifyModelId(embedder.modelId)}.bin`,
     );
+    const embedStartMs = performance.now();
     const artResult = await buildArtworkVectorsIncremental({
       jobs: catalog.artworkJobs,
       embedder,
       cachePath: artCachePath,
       offline: options.offline || options.skipEmbeddings,
       concurrency: options.concurrency,
+      batchSize: options.batchSize,
       fetchImpl,
       onProgress: (done, total, hits, embedded) => {
         const pct = total > 0 ? Math.round((done / total) * 100) : 100;
+        const elapsedSec = Math.max(0.001, (performance.now() - embedStartMs) / 1000);
+        const rate = embedded > 0 ? embedded / elapsedSec : 0;
+        const remaining = Math.max(0, total - done);
+        const etaSec = rate > 0 ? Math.round(remaining / rate) : 0;
+        const etaLabel =
+          rate > 0 && remaining > 0
+            ? `, ${rate.toFixed(1)} cards/s, ETA ${Math.floor(etaSec / 60)}m${String(etaSec % 60).padStart(2, '0')}s`
+            : rate > 0
+              ? `, ${rate.toFixed(1)} cards/s`
+              : '';
         process.stdout.write(
-          `   Artwork vectors: ${done.toLocaleString()} / ${total.toLocaleString()} (${pct}%) [cached: ${hits.toLocaleString()}, new: ${embedded.toLocaleString()}]\n`,
+          `   Artwork vectors: ${done.toLocaleString()} / ${total.toLocaleString()} (${pct}%) [cached: ${hits.toLocaleString()}, new: ${embedded.toLocaleString()}${etaLabel}]\n`,
         );
       },
     });
@@ -379,6 +396,7 @@ function parseCliArgs(argv: readonly string[]): BuildScannerIndexOptions {
     else if (arg === '--skip-embeddings') opts.skipEmbeddings = true;
     else if (arg.startsWith('--output=')) opts.outputDir = path.resolve(arg.slice('--output='.length));
     else if (arg.startsWith('--model=')) opts.modelPath = path.resolve(arg.slice('--model='.length));
+    else if (arg.startsWith('--onnx-model=')) opts.modelPath = path.resolve(arg.slice('--onnx-model='.length));
     else if (arg.startsWith('--model-id=')) opts.modelId = arg.slice('--model-id='.length);
     else if (arg.startsWith('--limit=')) {
       const n = Number.parseInt(arg.slice('--limit='.length), 10);
@@ -386,6 +404,12 @@ function parseCliArgs(argv: readonly string[]): BuildScannerIndexOptions {
     } else if (arg.startsWith('--concurrency=')) {
       const n = Number.parseInt(arg.slice('--concurrency='.length), 10);
       if (Number.isFinite(n) && n > 0) opts.concurrency = n;
+    } else if (arg.startsWith('--batch-size=')) {
+      const n = Number.parseInt(arg.slice('--batch-size='.length), 10);
+      if (Number.isFinite(n) && n > 0) opts.batchSize = n;
+    } else if (arg.startsWith('--threads=')) {
+      const n = Number.parseInt(arg.slice('--threads='.length), 10);
+      if (Number.isFinite(n) && n > 0) opts.threads = n;
     }
   }
   return opts;
