@@ -143,6 +143,19 @@ describe('Phase 5: Card Scanner UI, Lazy Entry Points & Workflow', () => {
     );
     expect(headerHtml).toContain('data-testid="header-scan-button"');
     expect(headerHtml).toContain('Scan');
+
+    const modalSource = readFileSync(
+      path.resolve(process.cwd(), 'src/components/CardScannerModal.tsx'),
+      'utf8',
+    );
+    expect(modalSource).not.toContain('>MTG Card Scanner<');
+    expect(modalSource).not.toContain('100% on-device');
+    expect(modalSource).not.toContain('ONNX Vision');
+    expect(modalSource).not.toContain('Fast Vision');
+    expect(modalSource).not.toContain('onnxOcrEnabled');
+    expect(modalSource).not.toContain('lastLatencyMs');
+    expect(modalSource).not.toContain('DebugCropStrip');
+    expect(modalSource).not.toContain('showDebugCrop');
   });
 
   it('renders clear camera permission states and desktop no-camera photo upload fallback', () => {

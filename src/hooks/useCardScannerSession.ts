@@ -56,12 +56,6 @@ export interface DeckCompatibilityStatus {
   reason?: string;
 }
 
-export interface DebugCropPreview {
-  dataUrl: string;
-  width: number;
-  height: number;
-}
-
 export const INITIAL_SCANNER_ASSET_PROGRESS: ScannerAssetProgress = {
   stage: 'idle',
   progressPercent: 0,
@@ -361,31 +355,9 @@ function toTransferableArrayBuffer(data: Uint8Array | Uint8ClampedArray): ArrayB
   return copy.buffer;
 }
 
-function rgbaBufferToDataUrl(
-  buffer: ArrayBuffer,
-  width: number,
-  height: number,
-): string | null {
-  if (typeof document === 'undefined' || width <= 0 || height <= 0) return null;
-  try {
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    const clamped = new Uint8ClampedArray(buffer);
-    const imgData = new ImageData(clamped, width, height);
-    ctx.putImageData(imgData, 0, 0);
-    return canvas.toDataURL('image/png');
-  } catch {
-    return null;
-  }
-}
-
 export interface UseCardScannerSessionOptions {
   soundEnabled: boolean;
   captureMode: ScanCaptureMode;
-  includeDebugCrop: boolean;
   /** Imperative callback for 60 FPS canvas quad overlay updates (zero React re-renders per frame). */
   onLiveFrameVisuals?: (visuals: LiveFrameVisuals) => void;
   /** Completion callback invoked immediately when the worker finishes a frame for 0 ms pipelining. */
@@ -399,8 +371,6 @@ export interface UseCardScannerSessionReturn {
   isWorkerReady: boolean;
   workerError: string | null;
   manifest: ScannerManifest | null;
-  onnxVisionEnabled: boolean;
-  onnxOcrEnabled: boolean;
   availableSets: ScannerSetOption[];
   lockedSetCode: string | null;
   setLockedSetCode: (setCode: string | null) => void;
@@ -408,8 +378,6 @@ export interface UseCardScannerSessionReturn {
   lastSkipReason: ScannerFrameSkipReason | null;
   lastQuad: CardQuad | null;
   lastFrameSize: { width: number; height: number } | null;
-  lastLatencyMs: number | null;
-  debugCrop: DebugCropPreview | null;
   activeResult: ScannedPrintingResult | null;
   selectedPrinting: ScryfallPrintingInfo | null;
   selectedFinish: CardFinish;
@@ -446,8 +414,6 @@ export function useCardScannerSession(
   const [isWorkerReady, setIsWorkerReady] = useState(false);
   const [workerError, setWorkerError] = useState<string | null>(null);
   const [manifest, setManifest] = useState<ScannerManifest | null>(null);
-  const [onnxVisionEnabled, setOnnxVisionEnabled] = useState(false);
-  const [onnxOcrEnabled, setOnnxOcrEnabled] = useState(false);
   const [availableSets, setAvailableSets] = useState<ScannerSetOption[]>([]);
   const [lockedSetCode, setLockedSetCodeState] = useState<string | null>(null);
 
@@ -455,8 +421,6 @@ export function useCardScannerSession(
   const [lastSkipReason, setLastSkipReason] = useState<ScannerFrameSkipReason | null>(null);
   const [lastQuad, setLastQuad] = useState<CardQuad | null>(null);
   const [lastFrameSize, setLastFrameSize] = useState<{ width: number; height: number } | null>(null);
-  const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
-  const [debugCrop, setDebugCrop] = useState<DebugCropPreview | null>(null);
 
   const [activeResult, setActiveResult] = useState<ScannedPrintingResult | null>(null);
   const [selectedPrinting, setSelectedPrinting] = useState<ScryfallPrintingInfo | null>(null);
@@ -480,8 +444,6 @@ export function useCardScannerSession(
   soundEnabledRef.current = options.soundEnabled;
   const captureModeRef = useRef(options.captureMode);
   captureModeRef.current = options.captureMode;
-  const includeDebugCropRef = useRef(options.includeDebugCrop);
-  includeDebugCropRef.current = options.includeDebugCrop;
   const onLiveFrameVisualsRef = useRef(options.onLiveFrameVisuals);
   onLiveFrameVisualsRef.current = options.onLiveFrameVisuals;
   const onFrameCompleteRef = useRef(options.onFrameComplete);
@@ -491,7 +453,6 @@ export function useCardScannerSession(
   const lastFrameSizeRef = useRef<{ width: number; height: number } | null>(null);
   const lastQualityHintRef = useRef<FrameQualityMetrics['hint'] | null>(null);
   const lastSkipReasonRef = useRef<ScannerFrameSkipReason | null>(null);
-  const lastLatencyEmitMsRef = useRef(0);
   const hydrationTokenRef = useRef(0);
 
   const hydrateLivePrinting = useCallback(
@@ -586,8 +547,6 @@ export function useCardScannerSession(
 
       if (msg.type === 'SCANNER_READY') {
         setManifest(msg.manifest);
-        setOnnxVisionEnabled(msg.onnxVisionEnabled);
-        setOnnxOcrEnabled(msg.onnxOcrEnabled);
         if (msg.availableSets) {
           setAvailableSets(msg.availableSets);
         }
@@ -650,7 +609,7 @@ export function useCardScannerSession(
           setLastQuad(msg.quad);
         }
 
-        // Only trigger React state updates when user-visible hints or throttled latency change
+        // Only trigger React state updates when user-visible hints change
         if (lastQualityHintRef.current !== msg.quality.hint) {
           lastQualityHintRef.current = msg.quality.hint;
           setLastQuality(msg.quality);
@@ -659,26 +618,6 @@ export function useCardScannerSession(
         if (lastSkipReasonRef.current !== nextSkip) {
           lastSkipReasonRef.current = nextSkip;
           setLastSkipReason(nextSkip);
-        }
-        const nowPerf = performance.now();
-        if (msg.result || nowPerf - lastLatencyEmitMsRef.current >= 400) {
-          lastLatencyEmitMsRef.current = nowPerf;
-          setLastLatencyMs(msg.latencyMs);
-        }
-
-        if (msg.debugNormalizedRgba && msg.debugWidth && msg.debugHeight) {
-          const url = rgbaBufferToDataUrl(
-            msg.debugNormalizedRgba,
-            msg.debugWidth,
-            msg.debugHeight,
-          );
-          if (url) {
-            setDebugCrop({
-              dataUrl: url,
-              width: msg.debugWidth,
-              height: msg.debugHeight,
-            });
-          }
         }
 
         if (msg.result) {
@@ -776,7 +715,6 @@ export function useCardScannerSession(
               bitmap,
               maxLongEdge: 640,
               isStaticImage: false,
-              includeDebugCrop: includeDebugCropRef.current,
               rapidMode: isRapid,
             };
             activeWorker.postMessage(req, [bitmap]);
@@ -799,7 +737,6 @@ export function useCardScannerSession(
               rgbaBuffer: buffer,
               guideRect,
               isStaticImage: false,
-              includeDebugCrop: includeDebugCropRef.current,
               rapidMode: isRapid,
             };
             activeWorker.postMessage(req, [buffer]);
@@ -836,7 +773,6 @@ export function useCardScannerSession(
         rgbaBuffer: buffer,
         guideRect,
         isStaticImage: forceSingleShot,
-        includeDebugCrop: includeDebugCropRef.current,
         rapidMode: isRapid && !forceSingleShot,
       };
       worker.postMessage(req, [buffer]);
@@ -873,7 +809,6 @@ export function useCardScannerSession(
           rgbaBuffer: buffer,
           guideRect: { x: 0, y: 0, width: frame.width, height: frame.height },
           isStaticImage: true,
-          includeDebugCrop: includeDebugCropRef.current,
         };
         worker.postMessage(req, [buffer]);
       } catch (err) {
@@ -990,8 +925,6 @@ export function useCardScannerSession(
     isWorkerReady,
     workerError,
     manifest,
-    onnxVisionEnabled,
-    onnxOcrEnabled,
     availableSets,
     lockedSetCode,
     setLockedSetCode,
@@ -999,8 +932,6 @@ export function useCardScannerSession(
     lastSkipReason,
     lastQuad,
     lastFrameSize,
-    lastLatencyMs,
-    debugCrop,
     activeResult,
     selectedPrinting,
     selectedFinish,

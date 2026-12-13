@@ -52,7 +52,6 @@ import {
   getScannerCoachingState,
   selectPriceForFinish,
   useCardScannerSession,
-  type DebugCropPreview,
   type DeckCompatibilityStatus,
   type LiveFrameVisuals,
   type ScanCaptureMode,
@@ -1005,7 +1004,6 @@ export function CardScannerModal({
 }: CardScannerModalProps) {
   const [captureMode, setCaptureMode] = useState<ScanCaptureMode>('rapid');
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [showDebugCrop, setShowDebugCrop] = useState(false);
   const [showAllPrintings, setShowAllPrintings] = useState(false);
   const [trayExpanded, setTrayExpanded] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -1055,7 +1053,6 @@ export function CardScannerModal({
   const session = useCardScannerSession({
     soundEnabled,
     captureMode,
-    includeDebugCrop: showDebugCrop,
     onLiveFrameVisuals: handleLiveFrameVisuals,
     onFrameComplete: handleWorkerFrameComplete,
     onRapidAutoSave: handleRapidAutoSave,
@@ -1510,37 +1507,12 @@ export function CardScannerModal({
         }`}
       >
         {/* Top Modal Header Bar */}
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/80 px-4 py-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/35">
+        <header className="flex items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/80 px-4 py-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/35">
               <ScanLine className="h-4 w-4" />
             </div>
-            <div>
-              <h2 className="text-sm font-bold text-slate-100">MTG Card Scanner</h2>
-              <p className="text-[11px] text-slate-400">
-                100% on-device · Exact art, set &amp; live USD value
-              </p>
-            </div>
-            {session.isWorkerReady && (
-              <div className="hidden items-center gap-1 sm:flex">
-                <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
-                  {session.onnxVisionEnabled ? 'ONNX Vision' : 'Fast Vision'}
-                </span>
-                {session.onnxOcrEnabled && (
-                  <span className="rounded-md bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300">
-                    OCR
-                  </span>
-                )}
-                {session.lastLatencyMs !== null && (
-                  <span className="rounded-md bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
-                    {Math.round(session.lastLatencyMs)} ms
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
             {camera.state === 'active' && camera.torchSupported && (
               <button
                 type="button"
@@ -1648,29 +1620,16 @@ export function CardScannerModal({
               <ImagePlus className="h-3.5 w-3.5 text-amber-400" />
               <span className="hidden sm:inline">Upload</span>
             </button>
-
-            <button
-              type="button"
-              onClick={() => setShowDebugCrop((v) => !v)}
-              title="Toggle rectified 360×504 CV crop preview"
-              className={`inline-flex h-8 items-center rounded-lg border px-2 text-[11px] font-mono font-semibold transition ${
-                showDebugCrop
-                  ? 'border-sky-400/60 bg-sky-500/15 text-sky-200'
-                  : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              CV
-            </button>
-
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close card scanner"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-300 hover:border-rose-400/50 hover:text-white"
-            >
-              <X className="h-4 w-4" />
-            </button>
           </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close card scanner"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-300 hover:border-rose-400/50 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </header>
 
         {/* Target Collection Bar */}
@@ -1908,11 +1867,6 @@ export function CardScannerModal({
                 </div>
               )}
             </div>
-
-            {/* Optional Phase 3/6 Debug Rectified CLAHE Crop Preview */}
-            {showDebugCrop && (
-              <DebugCropStrip debugCrop={session.debugCrop} />
-            )}
           </div>
 
           {/* Right Column: Matched Card Result & Live Printing Pricing Sheet */}
@@ -1966,31 +1920,6 @@ export function CardScannerModal({
           onDownloadCsv={handleDownloadCsv}
           onClearSession={() => void session.clearHistory()}
         />
-      </div>
-    </div>
-  );
-}
-
-function DebugCropStrip({ debugCrop }: { debugCrop: DebugCropPreview | null }) {
-  return (
-    <div className="flex items-center gap-3 rounded-xl border border-sky-500/35 bg-sky-950/30 p-2.5 text-xs">
-      {debugCrop ? (
-        <img
-          src={debugCrop.dataUrl}
-          alt="Rectified 360x504 CLAHE card crop"
-          className="h-24 w-[69px] shrink-0 rounded border border-slate-700 object-cover"
-        />
-      ) : (
-        <div className="flex h-24 w-[69px] shrink-0 items-center justify-center rounded border border-dashed border-slate-700 text-[10px] text-slate-500">
-          360×504
-        </div>
-      )}
-      <div className="space-y-1">
-        <p className="font-semibold text-sky-200">Rectified CV Debug Crop</p>
-        <p className="text-[11px] leading-snug text-slate-400">
-          Shows the perspective-warped, white-balanced, CLAHE-normalized card sent into the
-          vision &amp; set-symbol engine.
-        </p>
       </div>
     </div>
   );
