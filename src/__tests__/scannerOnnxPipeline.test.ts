@@ -1151,4 +1151,215 @@ describe('ONNX Vision & Mobile OCR Pipeline — Models, Lighting Resilience & Ca
     expect(rRearmed?.type === 'SCANNER_FRAME_RESULT' && rRearmed.result?.autoLocked).toBe(true);
     expect(visionRun).toHaveBeenCalledTimes(2);
   });
+
+  it('ignores another card of the same name (including alternate arts) for 3 seconds in live mode', async () => {
+    const idBytes = new Uint8Array(48);
+    writeUuidBytes('b1b2c3d4-e5f6-4789-abcd-012345678901', idBytes, 0);
+    writeUuidBytes('b1b2c3d4-e5f6-4789-abcd-012345678902', idBytes, 16);
+    writeUuidBytes('b1b2c3d4-e5f6-4789-abcd-012345678903', idBytes, 32);
+
+    // Three orthogonal embeddings: Sol Ring Art A, Sol Ring Art B, and Lightning Bolt
+    const rawArtA = new Float32Array(512);
+    const rawArtB = new Float32Array(512);
+    const rawBolt = new Float32Array(512);
+    for (let i = 0; i < 160; i++) rawArtA[i] = 1;
+    for (let i = 160; i < 320; i++) rawArtB[i] = 1;
+    for (let i = 320; i < 480; i++) rawBolt[i] = 1;
+
+    const artVectors = new Int8Array(3 * DEFAULT_ART_VECTOR_DIM);
+    [rawArtA, rawArtB, rawBolt].forEach((raw, idx) => {
+      artVectors.set(
+        quantizeUnitVectorToInt8(
+          l2NormalizeInPlace(projectEmbeddingDeterministic(raw, DEFAULT_ART_VECTOR_DIM)),
+        ),
+        idx * DEFAULT_ART_VECTOR_DIM,
+      );
+    });
+
+    const loaded: LoadedScannerIndexes = {
+      manifest: {
+        schemaVersion: SCANNER_BINARY_SCHEMA_VERSION,
+        version: 'v-name-cooldown',
+        generatedAt: '2026-12-13T00:00:00.000Z',
+        scryfallUpdatedAt: '2026-12-13T00:00:00.000Z',
+        embedderModelId: 'mobileclip-s0-fp16-v1',
+        vectorDim: DEFAULT_ART_VECTOR_DIM,
+        setSymbolDim: 4,
+        counts: { oracles: 2, printings: 3, artworks: 3, setSymbols: 0 },
+        files: {
+          printings: { path: 'scanner-printings.bin', sha256: 'a', bytes: 1 },
+          artVectors: { path: 'scanner-art-vectors.bin', sha256: 'b', bytes: 1 },
+          setSymbols: { path: 'scanner-set-symbols.bin', sha256: 'c', bytes: 1 },
+        },
+      },
+      printingsIndex: {
+        schemaVersion: SCANNER_BINARY_SCHEMA_VERSION,
+        sets: [
+          { setCode: 'c21', setName: 'Commander 2021', releaseYear: 2021, setTypeCode: 4 },
+          { setCode: 'cmm', setName: 'Commander Masters', releaseYear: 2023, setTypeCode: 3 },
+          { setCode: '4ed', setName: 'Fourth Edition', releaseYear: 1995, setTypeCode: 1 },
+        ],
+        oracles: [
+          { oracleId: '22222222-2222-4222-8222-222222222221', name: 'Sol Ring', flags: ORACLE_FLAG.COMMANDER_LEGAL },
+          { oracleId: '22222222-2222-4222-8222-222222222222', name: 'Lightning Bolt', flags: ORACLE_FLAG.COMMANDER_LEGAL },
+        ],
+        scryfallIdBytes: idBytes,
+        oracleIdx: new Uint32Array([0, 0, 1]),
+        artIdx: new Uint32Array([0, 1, 2]),
+        setIdx: new Uint16Array([0, 1, 2]),
+        releaseYear: new Uint16Array([2021, 2023, 1995]),
+        borderCode: new Uint8Array([BORDER_CODE.black, BORDER_CODE.borderless, BORDER_CODE.white]),
+        frameEra: new Uint8Array([FRAME_ERA['2015'], FRAME_ERA['2015'], FRAME_ERA['1993']]),
+        treatmentFlags: new Uint16Array([
+          PRINTING_FLAG.HAS_NONFOIL,
+          PRINTING_FLAG.HAS_NONFOIL | PRINTING_FLAG.BORDERLESS,
+          PRINTING_FLAG.HAS_NONFOIL,
+        ]),
+        priceUsdCents: new Uint32Array([120, 450, 250]),
+        priceFoilCents: new Uint32Array(3).fill(PRICE_CENTS_UNKNOWN),
+        priceEtchedCents: new Uint32Array(3).fill(PRICE_CENTS_UNKNOWN),
+        collectorNumbers: ['263', '703', '208'],
+        artworkCount: 3,
+      },
+      artVectorsIndex: {
+        schemaVersion: SCANNER_BINARY_SCHEMA_VERSION,
+        vectorDim: DEFAULT_ART_VECTOR_DIM,
+        modelId: 'mobileclip-s0-fp16-v1',
+        oracleIdx: new Uint32Array([0, 0, 1]),
+        representativePrintingIdx: new Uint32Array([0, 1, 2]),
+        faceIndex: new Uint8Array([0, 0, 0]),
+        vectors: artVectors,
+      },
+      setSymbolsIndex: {
+        schemaVersion: SCANNER_BINARY_SCHEMA_VERSION,
+        descriptorDim: 4,
+        setCodes: [],
+        descriptors: new Int8Array(0),
+      },
+      fromCache: true,
+      loadTimeMs: 1,
+    };
+
+    let currentEmbedding = rawArtA;
+    let nowMs = 50_000;
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
+    try {
+      const fakeOrt = {
+        Tensor: class {
+          constructor(public type: string, public data: Float32Array, public dims: number[]) {}
+        },
+        InferenceSession: {
+          create: vi.fn(async () => ({
+            inputNames: ['pixel_values'],
+            outputNames: ['image_embeds'],
+            run: vi.fn(async () => ({ image_embeds: { data: currentEmbedding, dims: [1, 512] } })),
+          })),
+        },
+      };
+
+      const posted: ScannerWorkerResponse[] = [];
+      const controller = new ScannerWorkerController((m) => posted.push(m), {
+        syncAssets: async () => loaded,
+        loadRuntime: async () => ({
+          ort: fakeOrt as unknown as Awaited<
+            ReturnType<typeof import('../scanner/lazyScannerRuntime.js').loadOnnxRuntime>
+          >['ort'],
+          executionProviders: ['webgpu', 'wasm'],
+          wasmPaths: '/scanner-data/wasm/',
+        }),
+        fetchModel: async (rel) => {
+          if (rel.endsWith('vision-encoder-int8.onnx')) {
+            return { buffer: new Uint8Array([1]).buffer, fromCache: true };
+          }
+          throw new Error('optional asset skipped');
+        },
+      });
+
+      await controller.handleMessage({ type: 'INIT_SCANNER', enableOnnxModels: true });
+
+      const gw = 320;
+      const gh = 240;
+      const gRect = computeGuideRect(gw, gh);
+      const makeSharpCard = (invert: boolean) => {
+        const buf = new Uint8Array(gw * gh * 4);
+        const l = Math.round(gRect.x + 4);
+        const r = Math.round(gRect.x + gRect.width - 4);
+        const t = Math.round(gRect.y + 4);
+        const b = Math.round(gRect.y + gRect.height - 4);
+        for (let y = 0; y < gh; y++) {
+          for (let x = 0; x < gw; x++) {
+            const i = (y * gw + x) * 4;
+            const inside = x >= l && x <= r && y >= t && y <= b;
+            const border = inside && (x < l + 5 || x > r - 5 || y < t + 5 || y > b - 5);
+            const odd = (((x >> 2) + (y >> 2)) & 1) === (invert ? 0 : 1);
+            buf[i] = inside ? (border ? 18 : odd ? 215 : 55) : 230;
+            buf[i + 1] = inside ? (border ? 18 : odd ? 145 : 70) : 230;
+            buf[i + 2] = inside ? (border ? 20 : odd ? 85 : 195) : 230;
+            buf[i + 3] = 255;
+          }
+        }
+        return buf;
+      };
+
+      const sendLive = async (requestId: number, buf: Uint8Array<ArrayBuffer>) => {
+        await controller.handleMessage({
+          type: 'SCAN_FRAME',
+          requestId,
+          width: gw,
+          height: gh,
+          rgbaBuffer: buf.buffer,
+          guideRect: gRect,
+          isStaticImage: false,
+          rapidMode: true,
+        });
+        return posted.find(
+          (m): m is Extract<ScannerWorkerResponse, { type: 'SCANNER_FRAME_RESULT' }> =>
+            m.type === 'SCANNER_FRAME_RESULT' && m.requestId === requestId,
+        )!;
+      };
+
+      // t = 50.0s: Sol Ring (Art A, c21 #263) locks
+      currentEmbedding = rawArtA;
+      const r1 = await sendLive(1, makeSharpCard(false));
+      expect(r1.result?.primary.name).toBe('Sol Ring');
+      expect(r1.result?.primary.setCode).toBe('c21');
+
+      // t = 51.0s: Pull card away and swap in Sol Ring (Art B, cmm #703) -> blocked by 3s cooldown
+      nowMs = 50_600;
+      await sendLive(2, new Uint8Array(gw * gh * 4).fill(210));
+      nowMs = 51_000;
+      currentEmbedding = rawArtB;
+      await sendLive(3, makeSharpCard(true)); // motion frame
+      nowMs = 51_200;
+      const rBlocked = await sendLive(4, makeSharpCard(true));
+      expect(rBlocked.result).toBeNull();
+      expect(rBlocked.skipReason).toBe('duplicate');
+
+      // t = 51.6s: Different card name (Lightning Bolt) is accepted immediately
+      nowMs = 51_600;
+      currentEmbedding = rawBolt;
+      const rBolt = await sendLive(5, makeSharpCard(true));
+      expect(rBolt.result?.primary.name).toBe('Lightning Bolt');
+
+      // t = 52.5s: Swap Lightning Bolt out for Sol Ring (Art B) -> STILL blocked until t = 53.0s
+      nowMs = 52_000;
+      await sendLive(6, new Uint8Array(gw * gh * 4).fill(210));
+      nowMs = 52_300;
+      currentEmbedding = rawArtB;
+      await sendLive(7, makeSharpCard(false)); // motion frame
+      nowMs = 52_500;
+      const rStillBlocked = await sendLive(8, makeSharpCard(false));
+      expect(rStillBlocked.result).toBeNull();
+      expect(rStillBlocked.skipReason).toBe('duplicate');
+
+      // t = 53.0s: 3 seconds elapsed -> Sol Ring (Art B, cmm #703) is now accepted
+      nowMs = 53_000;
+      const rAccepted = await sendLive(9, makeSharpCard(false));
+      expect(rAccepted.result?.primary.name).toBe('Sol Ring');
+      expect(rAccepted.result?.primary.setCode).toBe('cmm');
+      expect(rAccepted.result?.primary.collectorNumber).toBe('703');
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
 });

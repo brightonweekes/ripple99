@@ -214,8 +214,10 @@ export class ScannerWorkerController {
   private ocrSupportsBatch = true;
   private activeProvider: ScannerExecutionProvider | 'none' = 'none';
   private visionTensorBuffer: Float32Array | null = null;
+  private static readonly SAME_NAME_COOLDOWN_MS = 3_000;
   private isInitializing = false;
   private readonly consensus = new TemporalConsensusTracker();
+  private readonly nameCooldownUntil = new Map<string, number>();
 
   // Reusable zero-allocation worker buffers & live tracking state
   private offscreenCanvas: OffscreenCanvas | null = null;
@@ -877,6 +879,7 @@ export class ScannerWorkerController {
       this.rapidLockedOracleIdx = null;
       this.consensus.reset();
       this.cachedCollectorOcr = null;
+      this.nameCooldownUntil.clear();
       return;
     }
 
@@ -891,6 +894,7 @@ export class ScannerWorkerController {
     if (message.type === 'DISPOSE_SCANNER') {
       this.consensus.reset();
       this.resetLiveTrackingState();
+      this.nameCooldownUntil.clear();
       await this.visionSession?.release?.();
       await this.ocrSession?.release?.();
       this.visionSession = null;
@@ -919,6 +923,7 @@ export class ScannerWorkerController {
         this.tables = buildScannerLookupTables(loaded.printingsIndex, loaded.setSymbolsIndex);
         this.consensus.reset();
         this.resetLiveTrackingState();
+        this.nameCooldownUntil.clear();
 
         if (message.enableOnnxModels !== false) {
           const onnxInit = await this.tryInitializeOptionalOnnxModels(
@@ -1245,10 +1250,24 @@ export class ScannerWorkerController {
         disambiguate: tEnd - tOcr,
       };
 
+      const resolvedNameKey = singleResolution?.primary.name.trim().toLowerCase() ?? '';
+      const isOnCooldown =
+        !isStatic &&
+        resolvedNameKey.length > 0 &&
+        nowMs < (this.nameCooldownUntil.get(resolvedNameKey) ?? 0);
+
       const hasStrongQuad = !quad.isGuideFallback && quad.score >= 0.52;
-      const result = singleResolution
-        ? this.consensus.push(singleResolution, latencyMs, nowMs, isStatic, { hasStrongQuad })
-        : null;
+      const result =
+        singleResolution && !isOnCooldown
+          ? this.consensus.push(singleResolution, latencyMs, nowMs, isStatic, { hasStrongQuad })
+          : null;
+
+      if (result && !isStatic) {
+        this.nameCooldownUntil.set(
+          result.primary.name.trim().toLowerCase(),
+          nowMs + ScannerWorkerController.SAME_NAME_COOLDOWN_MS,
+        );
+      }
 
       if (result && message.rapidMode && !isStatic && singleResolution) {
         const lockedPIdx = singleResolution.primary.printingIdx;
@@ -1260,6 +1279,8 @@ export class ScannerWorkerController {
         this.cachedCollectorOcr = null;
       }
 
+      const skipReason: ScannerFrameSkipReason | undefined = isOnCooldown ? 'duplicate' : undefined;
+
       if (message.includeDebugCrop) {
         const debugCopy = new Uint8Array(normalized.data).buffer;
         this.post(
@@ -1270,6 +1291,7 @@ export class ScannerWorkerController {
             quad,
             result,
             droppedForBlur: false,
+            skipReason,
             frameWidth: frame.width,
             frameHeight: frame.height,
             latencyMs,
@@ -1288,6 +1310,7 @@ export class ScannerWorkerController {
           quad,
           result,
           droppedForBlur: false,
+          skipReason,
           frameWidth: frame.width,
           frameHeight: frame.height,
           latencyMs,
