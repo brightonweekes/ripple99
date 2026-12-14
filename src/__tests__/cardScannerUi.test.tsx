@@ -135,7 +135,6 @@ describe('Phase 5: Card Scanner UI, Lazy Entry Points & Workflow', () => {
         commanders={[]}
         totalDeckCards={0}
         syncStatus={READY_SYNC}
-        onOpenMobileFilters={() => {}}
         onOpenDeckDrawer={() => {}}
         onOpenDeckManager={() => {}}
         onOpenScanner={() => {}}

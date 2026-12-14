@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { FileText, Grid2X2, LayoutGrid, X } from 'lucide-react';
+import { FileText, Grid2X2, LayoutGrid, SlidersHorizontal, X } from 'lucide-react';
 import { PARTNER_TYPE_LABELS, RARITY_BY_ID, ROLE_BY_ID } from '../config/searchConfig.js';
 import { formatCmcEqualValues } from '../search/cmcFilter.js';
 import { formatRippleThemeLabel, RIPPLE_MODE_META } from '../search/rippleEngine.js';
@@ -17,6 +17,7 @@ interface ActiveFilterBarProps {
   onViewModeChange: (mode: ViewMode) => void;
   onUpdateFilter: (patch: Partial<SearchFilter>) => void;
   onResetFilters: () => void;
+  onOpenMobileFilters?: () => void;
 }
 
 interface FilterChip {
@@ -35,6 +36,7 @@ export function ActiveFilterBar({
   onViewModeChange,
   onUpdateFilter,
   onResetFilters,
+  onOpenMobileFilters,
 }: ActiveFilterBarProps) {
   const chips: FilterChip[] = [];
 
@@ -216,28 +218,53 @@ export function ActiveFilterBar({
     });
   }
 
+  const activeSidebarFilterCount = chips.filter((chip) => chip.key !== 'query').length;
+
   return (
     <div className="mb-4 space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="text-xs text-slate-400">
-          {searchResult ? (
-            <>
-              Showing{' '}
-              <span className="font-semibold text-slate-100">
-                {searchResult.matches.length}
-              </span>{' '}
-              of{' '}
-              <span className="font-semibold text-slate-100">
-                {searchResult.totalMatches.toLocaleString()}
-              </span>{' '}
-              cards
-              {isSearching && (
-                <span className="font-mono text-slate-500"> (updating...)</span>
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5">
+          {onOpenMobileFilters && (
+            <button
+              type="button"
+              onClick={onOpenMobileFilters}
+              aria-label="Open filters"
+              data-testid="catalog-mobile-filters-button"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs font-semibold text-slate-200 transition hover:border-amber-400/60 hover:text-amber-200 lg:hidden"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 text-amber-400" />
+              <span>Filters</span>
+              {activeSidebarFilterCount > 0 && (
+                <span
+                  data-testid="catalog-mobile-filters-count"
+                  className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-amber-500 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-slate-950"
+                >
+                  {activeSidebarFilterCount}
+                </span>
               )}
-            </>
-          ) : (
-            <span>Loading card database...</span>
+            </button>
           )}
+
+          <div className="text-xs text-slate-400">
+            {searchResult ? (
+              <>
+                Showing{' '}
+                <span className="font-semibold text-slate-100">
+                  {searchResult.matches.length}
+                </span>{' '}
+                of{' '}
+                <span className="font-semibold text-slate-100">
+                  {searchResult.totalMatches.toLocaleString()}
+                </span>{' '}
+                cards
+                {isSearching && (
+                  <span className="font-mono text-slate-500"> (updating...)</span>
+                )}
+              </>
+            ) : (
+              <span>Loading card database...</span>
+            )}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

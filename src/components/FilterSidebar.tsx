@@ -1057,7 +1057,9 @@ export function FilterSidebar({
     <>
       {/* Desktop Sticky Sidebar */}
       <aside className="hidden w-72 shrink-0 border-r border-slate-800/80 bg-slate-900/40 lg:block">
-        <div className="sticky top-[57px] h-[calc(100vh-57px)]">{sidebarContent}</div>
+        <div className="sticky top-[106px] h-[calc(100vh-106px)] xl:top-[57px] xl:h-[calc(100vh-57px)]">
+          {sidebarContent}
+        </div>
       </aside>
 
       {/* Mobile Slide-Over Drawer */}

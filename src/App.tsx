@@ -1367,7 +1367,6 @@ export function App() {
           isCloudSyncing={cloudSync.isSyncing}
           conflictCount={cloudSync.conflicts.length}
           incomingFriendRequestsCount={friends.incomingRequests.length}
-          onOpenMobileFilters={() => setMobileFiltersOpen(true)}
           onOpenDeckDrawer={() => setDeckDrawerOpen(true)}
           onOpenDeckManager={() => setDeckManagerTab('decks')}
           onOpenScanner={() => setScannerOpen(true)}
@@ -1479,6 +1478,7 @@ export function App() {
               onViewModeChange={setViewMode}
               onUpdateFilter={updateFilter}
               onResetFilters={handleResetFilters}
+              onOpenMobileFilters={() => setMobileFiltersOpen(true)}
             />
 
             <CardGrid

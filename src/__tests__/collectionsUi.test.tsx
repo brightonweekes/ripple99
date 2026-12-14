@@ -97,7 +97,6 @@ describe('Collections UI SSR & Integration Rendering', () => {
         commanders={[]}
         totalDeckCards={0}
         syncStatus={{ stage: 'ready', progressPercent: 100, message: 'Ready' }}
-        onOpenMobileFilters={vi.fn()}
         onOpenDeckDrawer={vi.fn()}
         onOpenDeckManager={vi.fn()}
         onMatchCommanderSynergy={vi.fn()}

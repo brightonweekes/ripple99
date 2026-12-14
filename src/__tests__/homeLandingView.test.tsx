@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { shouldRenderLegalFooter } from '../App.js';
+import { ActiveFilterBar } from '../components/ActiveFilterBar.js';
 import { HeaderBar } from '../components/HeaderBar.js';
 import {
   buildHomeSynergyFilter,
@@ -116,9 +117,9 @@ describe('HomeLandingView & Minimal Home Header', () => {
       commanders: [cmd],
       totalDeckCards: 42,
       syncStatus: READY_SYNC,
-      onOpenMobileFilters: () => {},
       onOpenDeckDrawer: () => {},
       onOpenDeckManager: () => {},
+      onOpenScanner: () => {},
       onOpenFriends: () => {},
       onOpenCloudAuthOrAccount: () => {},
       onMatchCommanderSynergy: () => {},
@@ -130,6 +131,7 @@ describe('HomeLandingView & Minimal Home Header', () => {
     expect(homeHtml).toContain('>Home<');
     expect(homeHtml).toContain('>Catalog<');
     expect(homeHtml).toContain('>Studio<');
+    expect(homeHtml).toContain('>Collections<');
     expect(homeHtml).toContain('>Decks<');
     expect(homeHtml).toContain('>Friends<');
     expect(homeHtml).toContain('>Sign In<');
@@ -138,17 +140,95 @@ describe('HomeLandingView & Minimal Home Header', () => {
     expect(homeHtml).not.toContain('>Audit<');
     expect(homeHtml).not.toContain('42/100');
     expect(homeHtml).not.toContain('aria-label="Clear commander"');
+    expect(homeHtml).not.toContain('aria-label="Open filters"');
 
     const catalogHtml = renderToStaticMarkup(<HeaderBar {...baseProps} activeTab="search" />);
     expect(catalogHtml).toContain('Search name, type, or');
     expect(catalogHtml).not.toContain('>Audit<');
     expect(catalogHtml).toContain('42/100');
     expect(catalogHtml).toContain('aria-label="Clear commander"');
+    // Mobile filter button lives in ActiveFilterBar, never inside HeaderBar
+    expect(catalogHtml).not.toContain('aria-label="Open filters"');
+
+    // Collections tab label is always visible (not hidden on mobile)
+    expect(catalogHtml).not.toContain('hidden sm:inline">Collections');
+    expect(homeHtml).not.toContain('hidden sm:inline">Collections');
+
+    // Persistent global actions stay grouped contiguously AFTER contextual Deck X/100 button
+    const deckBtnIdx = catalogHtml.indexOf('42/100');
+    const scanBtnIdx = catalogHtml.indexOf('data-testid="header-scan-button"');
+    const decksBtnIdx = catalogHtml.indexOf('>Decks<');
+    const friendsBtnIdx = catalogHtml.indexOf('>Friends<');
+    const signInBtnIdx = catalogHtml.indexOf('>Sign In<');
+    expect(deckBtnIdx).toBeGreaterThan(-1);
+    expect(scanBtnIdx).toBeGreaterThan(deckBtnIdx);
+    expect(decksBtnIdx).toBeGreaterThan(scanBtnIdx);
+    expect(friendsBtnIdx).toBeGreaterThan(decksBtnIdx);
+    expect(signInBtnIdx).toBeGreaterThan(friendsBtnIdx);
 
     const studioHtml = renderToStaticMarkup(<HeaderBar {...baseProps} activeTab="deck" />);
     expect(studioHtml).toContain('Search name, type, or');
     expect(studioHtml).not.toContain('>Audit<');
     expect(studioHtml).toContain('42/100');
+    expect(studioHtml).not.toContain('aria-label="Open filters"');
+
+    const collectionsHtml = renderToStaticMarkup(
+      <HeaderBar {...baseProps} activeTab="collections" />,
+    );
+    expect(collectionsHtml).toContain('Search name, type, or');
+    expect(collectionsHtml).toContain('42/100');
+    expect(collectionsHtml).not.toContain('aria-label="Open filters"');
+  });
+
+  it('renders mobile Filters trigger with active filter count inside ActiveFilterBar', () => {
+    const emptySearchResult: SearchResponsePayload = {
+      requestId: 1,
+      matches: [],
+      totalMatches: 0,
+      page: 1,
+      pageSize: 48,
+      totalPages: 1,
+      executionTimeMs: 0,
+    };
+
+    const htmlWithFilters = renderToStaticMarkup(
+      <ActiveFilterBar
+        filter={{
+          ...DEFAULT_SEARCH_FILTER,
+          query: 'sol',
+          roles: ['ramp'],
+          maxPriceUsd: 5,
+        }}
+        searchResult={emptySearchResult}
+        isSearching={false}
+        viewMode="standard"
+        onViewModeChange={() => {}}
+        onUpdateFilter={() => {}}
+        onResetFilters={() => {}}
+        onOpenMobileFilters={() => {}}
+      />,
+    );
+    expect(htmlWithFilters).toContain('data-testid="catalog-mobile-filters-button"');
+    expect(htmlWithFilters).toContain('aria-label="Open filters"');
+    expect(htmlWithFilters).toContain('>Filters<');
+    // Count reflects sidebar filters (role + maxPriceUsd = 2), excluding plain text search query
+    expect(htmlWithFilters).toContain('data-testid="catalog-mobile-filters-count"');
+    expect(htmlWithFilters).toContain('>2<');
+
+    const htmlNoFilters = renderToStaticMarkup(
+      <ActiveFilterBar
+        filter={DEFAULT_SEARCH_FILTER}
+        searchResult={emptySearchResult}
+        isSearching={false}
+        viewMode="standard"
+        onViewModeChange={() => {}}
+        onUpdateFilter={() => {}}
+        onResetFilters={() => {}}
+        onOpenMobileFilters={() => {}}
+      />,
+    );
+    expect(htmlNoFilters).toContain('data-testid="catalog-mobile-filters-button"');
+    expect(htmlNoFilters).not.toContain('data-testid="catalog-mobile-filters-count"');
   });
 
   it('builds synergy filters properly for Commanders, colorless Commanders, and Non-Commanders', () => {

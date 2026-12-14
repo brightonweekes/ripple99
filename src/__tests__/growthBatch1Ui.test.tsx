@@ -97,7 +97,6 @@ describe('Ripple99 Growth Batch 1 UI & Helpers', () => {
       commanders: [],
       totalDeckCards: 0,
       syncStatus: READY_SYNC,
-      onOpenMobileFilters: () => {},
       onOpenDeckDrawer: () => {},
       onOpenDeckManager: () => {},
       onMatchCommanderSynergy: () => {},

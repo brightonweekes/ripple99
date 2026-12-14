@@ -379,7 +379,6 @@ describe('Phase 3 Ripple Chains Engine & UI', () => {
         commanders={[meren]}
         totalDeckCards={1}
         syncStatus={{ stage: 'ready', progressPercent: 100, message: 'Ready' }}
-        onOpenMobileFilters={() => {}}
         onOpenDeckDrawer={() => {}}
         onOpenDeckManager={() => {}}
         onMatchCommanderSynergy={() => {}}
