@@ -1,5 +1,38 @@
 export type ManaColor = 'W' | 'U' | 'B' | 'R' | 'G';
 
+export type CardRarity = 'common' | 'uncommon' | 'rare' | 'mythic';
+
+export const CARD_RARITIES: readonly CardRarity[] = [
+  'common',
+  'uncommon',
+  'rare',
+  'mythic',
+] as const;
+
+export type CompactDiskRarity = 'c' | 'u' | 'r' | 'm';
+
+const RARITY_TO_DISK: Record<CardRarity, CompactDiskRarity> = {
+  common: 'c',
+  uncommon: 'u',
+  rare: 'r',
+  mythic: 'm',
+};
+
+const DISK_TO_RARITY: Record<CompactDiskRarity, CardRarity> = {
+  c: 'common',
+  u: 'uncommon',
+  r: 'rare',
+  m: 'mythic',
+};
+
+export function resolveCardRarity(card: {
+  rarity?: CardRarity;
+  r?: CompactDiskRarity;
+}): CardRarity | undefined {
+  if (card.rarity) return card.rarity;
+  return card.r ? DISK_TO_RARITY[card.r] : undefined;
+}
+
 export type FunctionalRole =
   | 'ramp'
   | 'draw'
@@ -64,6 +97,7 @@ export interface CompactCard {
   maxCopies?: number | null;
   roles: FunctionalRole[];
   themes: string[];
+  rarity?: CardRarity;
   rEn?: number;
   rPay?: number;
   rFlg?: number;
@@ -122,6 +156,7 @@ export interface ScryfallRawCard {
   digital?: boolean;
   set?: string;
   set_type?: string;
+  rarity?: string;
   released_at?: string;
   oversized?: boolean;
   promo?: boolean;
@@ -167,8 +202,10 @@ export function deriveSmallImageUrl(imageNormal: string): string {
  * Compact on-disk representation of a card in `cards.min.json`
  * (`artCrop` omitted and `imageSmall` omitted when derivable from `imageNormal`).
  */
-export type SerializedCompactCard = Omit<CompactCard, 'imageSmall' | 'artCrop'> & {
+export type SerializedCompactCard = Omit<CompactCard, 'imageSmall' | 'artCrop' | 'rarity'> & {
   imageSmall?: string;
+  rarity?: CardRarity;
+  r?: CompactDiskRarity;
 };
 
 /**
@@ -177,6 +214,10 @@ export type SerializedCompactCard = Omit<CompactCard, 'imageSmall' | 'artCrop'> 
 export function compactCardForDisk(card: CompactCard): SerializedCompactCard {
   const copy: SerializedCompactCard = { ...card };
   delete (copy as Partial<CompactCard>).artCrop;
+  if (card.rarity) {
+    copy.r = RARITY_TO_DISK[card.rarity];
+  }
+  delete copy.rarity;
   if (!card.rEn) {
     delete copy.rEn;
   }
@@ -216,11 +257,13 @@ export function hydrateCompactCard(raw: SerializedCompactCard): CompactCard {
     typeof raw.rEn !== 'number' ||
     typeof raw.rPay !== 'number' ||
     typeof raw.rFlg !== 'number';
+  const needsRarityHydration = raw.r !== undefined;
 
   if (
     !needsFrontSmall &&
     !needsFaceSmall &&
     !needsRippleFields &&
+    !needsRarityHydration &&
     typeof raw.imageSmall === 'string'
   ) {
     return raw as CompactCard;
@@ -235,12 +278,16 @@ export function hydrateCompactCard(raw: SerializedCompactCard): CompactCard {
       )
     : faces;
 
+  const { r: diskRarity, ...rest } = raw;
+  const rarity = raw.rarity ?? (diskRarity ? DISK_TO_RARITY[diskRarity] : undefined);
+
   return {
-    ...raw,
+    ...rest,
     imageSmall,
     rEn: raw.rEn ?? 0,
     rPay: raw.rPay ?? 0,
     rFlg: raw.rFlg ?? 0,
+    ...(rarity ? { rarity } : {}),
     ...(hydratedFaces ? { faces: hydratedFaces } : {}),
   };
 }

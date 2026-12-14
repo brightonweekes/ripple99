@@ -9,7 +9,11 @@ import {
   getCompatiblePartnerFilter,
 } from '../search/commanderRules.js';
 import { CardSearchEngine } from '../search/searchEngine.js';
-import type { CompactCard } from '../types/card.js';
+import {
+  resolveCardRarity,
+  type CompactCard,
+  type SerializedCompactCard,
+} from '../types/card.js';
 import { DEFAULT_SEARCH_FILTER, type SearchFilter } from '../types/search.js';
 
 const IS_CI = Boolean(process.env.CI);
@@ -608,5 +612,67 @@ describe('CardSearchEngine against real 32,000+-card Commander catalog', () => {
     expect(batch['colorless rock']?.id).toBe('c5');
     expect(batch['esika, god of the tree']?.id).toBe('c4');
     expect(batch['missing']).toBeUndefined();
+  });
+
+  it('filters by single and combined rarities via O(1) bitmasks within latency budget', () => {
+    const commonRes = engine.search(withFilter({ rarities: ['common'], pageSize: 100 }));
+    const uncommonRes = engine.search(withFilter({ rarities: ['uncommon'], pageSize: 100 }));
+    const rareRes = engine.search(withFilter({ rarities: ['rare'], pageSize: 100 }));
+    const mythicRes = engine.search(withFilter({ rarities: ['mythic'], pageSize: 100 }));
+
+    expect(commonRes.totalMatches).toBeGreaterThan(5_000);
+    expect(uncommonRes.totalMatches).toBeGreaterThan(5_000);
+    expect(rareRes.totalMatches).toBeGreaterThan(5_000);
+    expect(mythicRes.totalMatches).toBeGreaterThan(1_000);
+
+    for (const { card } of commonRes.matches) {
+      expect(resolveCardRarity(card as SerializedCompactCard)).toBe('common');
+    }
+    for (const { card } of mythicRes.matches) {
+      expect(resolveCardRarity(card as SerializedCompactCard)).toBe('mythic');
+    }
+
+    // Any combination uses OR semantics (disjoint counts sum cleanly)
+    const artisanFilter = withFilter({ rarities: ['common', 'uncommon'], pageSize: 100 });
+    const artisanRes = engine.search(artisanFilter);
+    expect(artisanRes.totalMatches).toBe(commonRes.totalMatches + uncommonRes.totalMatches);
+    for (const { card } of artisanRes.matches) {
+      expect(['common', 'uncommon']).toContain(resolveCardRarity(card as SerializedCompactCard));
+    }
+    expect(measureMedianExecutionMs(engine, artisanFilter)).toBeLessThan(MAX_QUERY_MS);
+
+    const commonMythicRes = engine.search(withFilter({ rarities: ['common', 'mythic'], pageSize: 100 }));
+    expect(commonMythicRes.totalMatches).toBe(commonRes.totalMatches + mythicRes.totalMatches);
+    for (const { card } of commonMythicRes.matches) {
+      expect(['common', 'mythic']).toContain(resolveCardRarity(card as SerializedCompactCard));
+    }
+
+    const allFourRes = engine.search(
+      withFilter({ rarities: ['common', 'uncommon', 'rare', 'mythic'], pageSize: 50 }),
+    );
+    expect(allFourRes.totalMatches).toBe(
+      commonRes.totalMatches +
+        uncommonRes.totalMatches +
+        rareRes.totalMatches +
+        mythicRes.totalMatches,
+    );
+
+    // Composes with other catalog filters (e.g. colorIdentity + cardTypes + rarities)
+    const greenMythicCreatures = engine.search(
+      withFilter({
+        colorIdentity: ['G'],
+        cardTypes: ['Creature'],
+        rarities: ['mythic'],
+        pageSize: 50,
+      }),
+    );
+    expect(greenMythicCreatures.totalMatches).toBeGreaterThan(20);
+    for (const { card } of greenMythicCreatures.matches) {
+      expect(resolveCardRarity(card as SerializedCompactCard)).toBe('mythic');
+      expect(card.typeLine).toContain('Creature');
+      for (const c of card.colorIdentity) {
+        expect(c).toBe('G');
+      }
+    }
   });
 });

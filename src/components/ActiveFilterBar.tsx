@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { FileText, Grid2X2, LayoutGrid, X } from 'lucide-react';
-import { PARTNER_TYPE_LABELS, ROLE_BY_ID } from '../config/searchConfig.js';
+import { PARTNER_TYPE_LABELS, RARITY_BY_ID, ROLE_BY_ID } from '../config/searchConfig.js';
 import { formatRippleThemeLabel, RIPPLE_MODE_META } from '../search/rippleEngine.js';
 import type { ViewMode } from '../types/deck.js';
 import { ALL_OWNED_COLLECTION_ID, type CollectionRecord } from '../types/collection.js';
@@ -149,6 +149,15 @@ export function ActiveFilterBar({
       label: `Subtype: ${sub}`,
       onRemove: () =>
         onUpdateFilter({ subtypes: filter.subtypes.filter((s) => s !== sub) }),
+    });
+  }
+
+  for (const rarity of filter.rarities ?? []) {
+    chips.push({
+      key: `rarity-${rarity}`,
+      label: `Rarity: ${RARITY_BY_ID[rarity]?.label ?? rarity}`,
+      onRemove: () =>
+        onUpdateFilter({ rarities: filter.rarities.filter((r) => r !== rarity) }),
     });
   }
 

@@ -4,7 +4,11 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { createGunzip, gzipSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
-import type { ScryfallRawCard } from '../../src/types/card.js';
+import {
+  compactCardForDisk,
+  hydrateCompactCard,
+  type ScryfallRawCard,
+} from '../../src/types/card.js';
 import {
   checkCommanderEligibility,
   checkMaxCopies,
@@ -1263,5 +1267,33 @@ describe('BUG-001 paper price & artwork backfill', () => {
     } finally {
       rmSync(tempCache, { recursive: true, force: true });
     }
+  });
+
+  it('normalizes standard rarities and round-trips compact disk serialization losslessly', () => {
+    for (const [rarity, code] of [
+      ['common', 'c'],
+      ['uncommon', 'u'],
+      ['rare', 'r'],
+      ['mythic', 'm'],
+    ] as const) {
+      const card = normalizeCard(makeCard({ name: `Card ${rarity}`, rarity }));
+      expect(card).not.toBeNull();
+      expect(card!.rarity).toBe(rarity);
+
+      const disk = compactCardForDisk(card!);
+      expect(disk.r).toBe(code);
+      expect(disk.rarity).toBeUndefined();
+
+      const hydrated = hydrateCompactCard(disk);
+      expect(hydrated.rarity).toBe(rarity);
+      expect('r' in hydrated).toBe(false);
+    }
+
+    const specialCard = normalizeCard(makeCard({ name: 'Special Card', rarity: 'special' }));
+    expect(specialCard).not.toBeNull();
+    expect(specialCard!.rarity).toBeUndefined();
+    const specialDisk = compactCardForDisk(specialCard!);
+    expect(specialDisk.r).toBeUndefined();
+    expect(hydrateCompactCard(specialDisk).rarity).toBeUndefined();
   });
 });

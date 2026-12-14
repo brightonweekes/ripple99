@@ -6,10 +6,13 @@ import {
   THEME_SYNONYMS,
 } from '../config/searchConfig.js';
 import {
+  CARD_RARITIES,
   FUNCTIONAL_ROLES,
+  type CardRarity,
   type CompactCard,
   type FunctionalRole,
   type ManaColor,
+  type SerializedCompactCard,
 } from '../types/card.js';
 import type {
   AnalyzeBuildCommandersRequest,
@@ -42,6 +45,10 @@ import {
 const ROLE_BIT: Record<FunctionalRole, number> = Object.fromEntries(
   FUNCTIONAL_ROLES.map((role, index) => [role, 1 << index]),
 ) as Record<FunctionalRole, number>;
+
+const RARITY_BIT: Record<CardRarity, number> = Object.fromEntries(
+  CARD_RARITIES.map((rarity, index) => [rarity, 1 << index]),
+) as Record<CardRarity, number>;
 
 const CARD_TYPE_BIT: Record<string, number> = Object.fromEntries(
   CARD_TYPE_OPTIONS.map((typeName, index) => [typeName.toLowerCase(), 1 << index]),
@@ -108,6 +115,16 @@ function encodeRolesMask(roles: readonly FunctionalRole[]): number {
   let mask = 0;
   for (let i = 0; i < len; i++) {
     mask |= ROLE_BIT[roles[i]!] ?? 0;
+  }
+  return mask;
+}
+
+function encodeRaritiesMask(rarities: readonly CardRarity[]): number {
+  const len = rarities.length;
+  if (len === 0) return 0;
+  let mask = 0;
+  for (let i = 0; i < len; i++) {
+    mask |= RARITY_BIT[rarities[i]!] ?? 0;
   }
   return mask;
 }
@@ -609,6 +626,7 @@ export class CardSearchEngine {
   private cardByName: Map<string, CompactCard> | null = null;
   private frontFaceByName: Map<string, CompactCard> | null = null;
   private rippleIndex: RippleIndex | null = null;
+  private rarityMasks: Uint8Array | null = null;
   private budgetSwapIndex: BudgetSwapIndex | null = null;
   private cardIdxById: Map<string, number> | null = null;
   private cardIdxByOracleId: Map<string, number> | null = null;
@@ -754,6 +772,39 @@ export class CardSearchEngine {
 
   get totalCount(): number {
     return this.cards.length;
+  }
+
+  /**
+   * Lazily builds 4-bit rarity masks (~32 KB) on first rarity-filtered search so initial
+   * catalog indexing pays 0 ms overhead while rarity queries execute in O(1) per card.
+   */
+  private ensureRarityMasks(): Uint8Array {
+    if (this.rarityMasks) return this.rarityMasks;
+    const cards = this.cards;
+    const len = cards.length;
+    const masks = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      const card = cards[i]!;
+      const rarityRaw = card.rarity ?? (card as SerializedCompactCard).r;
+      if (rarityRaw !== undefined) {
+        switch (rarityRaw.charCodeAt(0)) {
+          case 99: // 'c' / 'common'
+            masks[i] = 1;
+            break;
+          case 117: // 'u' / 'uncommon'
+            masks[i] = 2;
+            break;
+          case 114: // 'r' / 'rare'
+            masks[i] = 4;
+            break;
+          case 109: // 'm' / 'mythic'
+            masks[i] = 8;
+            break;
+        }
+      }
+    }
+    this.rarityMasks = masks;
+    return masks;
   }
 
   /**
@@ -1095,6 +1146,11 @@ export class CardSearchEngine {
     const wantedRoleMask =
       filter.roles.length > 0 ? encodeRolesMask(filter.roles) : 0;
 
+    const wantedRarityMask =
+      filter.rarities && filter.rarities.length > 0
+        ? encodeRaritiesMask(filter.rarities)
+        : 0;
+
     const wantedSubtypes =
       filter.subtypes.length > 0
         ? filter.subtypes.map((s) => s.trim().toLowerCase()).filter(Boolean)
@@ -1153,6 +1209,7 @@ export class CardSearchEngine {
     const cards = this.cards;
     const colorMasks = this.colorMasks;
     const ciMasks = this.ciMasks;
+    const rarityMasks = wantedRarityMask !== 0 ? this.ensureRarityMasks() : null;
     const typeMasks = this.typeMasks;
     const roleMasks = this.roleMasks;
     const themeMaskLos = this.themeMaskLos;
@@ -1234,6 +1291,7 @@ export class CardSearchEngine {
       }
 
       if (wantedTypeMask !== 0 && (typeMasks[i]! & wantedTypeMask) === 0) continue;
+      if (rarityMasks !== null && (rarityMasks[i]! & wantedRarityMask) === 0) continue;
 
       // 2. Role filter (AND semantics via bitmasks)
       const roleMask = roleMasks[i]!;

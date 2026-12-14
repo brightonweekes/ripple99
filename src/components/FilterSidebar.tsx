@@ -18,6 +18,7 @@ import {
   PARTNER_TYPE_LABELS,
   POPULAR_SUBTYPES,
   PRESET_THEME_CHIPS,
+  RARITY_METADATA,
   ROLE_METADATA,
   THEME_CATEGORIES,
   THEME_METADATA,
@@ -27,7 +28,7 @@ import {
   formatRippleThemeLabel,
   resolveCanonicalThemeInput,
 } from '../search/rippleEngine.js';
-import type { CompactCard, FunctionalRole, ManaColor, PartnerCategory } from '../types/card.js';
+import type { CardRarity, CompactCard, FunctionalRole, ManaColor, PartnerCategory } from '../types/card.js';
 import { ALL_OWNED_COLLECTION_ID, type CollectionRecord } from '../types/collection.js';
 import type { CmcOperator, CollectionFilterMode, ColorMatchMode, SearchFilter } from '../types/search.js';
 import { ColorIdentityBadges, ManaSymbolBadge } from './ManaSymbol.js';
@@ -252,6 +253,14 @@ export function FilterSidebar({
       ? filter.cardTypes.filter((t) => t !== typeName)
       : [...filter.cardTypes, typeName];
     onUpdateFilter({ cardTypes: next });
+  };
+
+  const toggleRarity = (rarity: CardRarity) => {
+    const exists = filter.rarities.includes(rarity);
+    const next = exists
+      ? filter.rarities.filter((r) => r !== rarity)
+      : [...filter.rarities, rarity];
+    onUpdateFilter({ rarities: next });
   };
 
   const addSubtype = (rawSubtype: string) => {
@@ -754,6 +763,44 @@ export function FilterSidebar({
             ))}
           </div>
         )}
+      </section>
+
+      {/* Rarity */}
+      <section className="space-y-2 border-t border-slate-800/80 pt-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            Rarity
+          </h2>
+          {filter.rarities.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onUpdateFilter({ rarities: [] })}
+              className="text-[11px] text-slate-400 hover:text-slate-200"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-2 gap-1.5">
+          {RARITY_METADATA.map((rarity) => {
+            const active = filter.rarities.includes(rarity.id);
+            return (
+              <button
+                key={rarity.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => toggleRarity(rarity.id)}
+                className={`rounded-md border px-2 py-1 text-center text-[11px] transition ${
+                  active
+                    ? rarity.activeClass
+                    : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-600'
+                }`}
+              >
+                {rarity.label}
+              </button>
+            );
+          })}
+        </div>
       </section>
 
       {/* 6. Budget & Commander Eligibility */}

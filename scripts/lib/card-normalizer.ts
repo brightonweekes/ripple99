@@ -1,5 +1,6 @@
 import type {
   CardFace,
+  CardRarity,
   CompactCard,
   ManaColor,
   PartnerCategory,
@@ -68,6 +69,18 @@ const RE_PARTNER_LINE = /(?:^|\n)\s*partner\s*(?:$|\n)/im;
 
 const RE_ANY_NUMBER_COPIES = /\ba deck can have any number of cards named\b/i;
 const RE_UP_TO_N_COPIES = /\ba deck can have up to (\w+) cards named\b/i;
+
+function normalizeRarity(rawRarity?: string): CardRarity | undefined {
+  switch (rawRarity) {
+    case 'common':
+    case 'uncommon':
+    case 'rare':
+    case 'mythic':
+      return rawRarity;
+    default:
+      return undefined;
+  }
+}
 
 function normalizeManaColors(rawColors?: string[]): ManaColor[] {
   if (!rawColors || rawColors.length === 0) return [];
@@ -367,6 +380,8 @@ export function normalizeCard(
   if (eligibility.partnerType) compact.partnerType = eligibility.partnerType;
   if (eligibility.partnerWithName) compact.partnerWithName = eligibility.partnerWithName;
   if (maxCopies !== undefined) compact.maxCopies = maxCopies;
+  const rarity = normalizeRarity(raw.rarity);
+  if (rarity) compact.rarity = rarity;
 
   const { rEn, rPay, rFlg } = computeCardRippleMasks(compact);
   if (rEn !== 0) compact.rEn = rEn;

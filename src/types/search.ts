@@ -1,4 +1,5 @@
 import type {
+  CardRarity,
   CompactCard,
   DataManifest,
   FunctionalRole,
@@ -30,6 +31,7 @@ export interface SearchFilter {
   cmcOperator: CmcOperator;
   cardTypes: string[];
   subtypes: string[];
+  rarities: CardRarity[];
   roles: FunctionalRole[];
   themes: string[];
   themeQuery: string;
@@ -57,6 +59,7 @@ export const DEFAULT_SEARCH_FILTER: SearchFilter = {
   cmcOperator: '<=',
   cardTypes: [],
   subtypes: [],
+  rarities: [],
   roles: [],
   themes: [],
   themeQuery: '',

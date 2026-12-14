@@ -1,4 +1,4 @@
-import type { FunctionalRole, ManaColor, PartnerCategory } from '../types/card.js';
+import type { CardRarity, FunctionalRole, ManaColor, PartnerCategory } from '../types/card.js';
 
 export interface RoleMetadata {
   id: FunctionalRole;
@@ -79,6 +79,39 @@ export const CARD_TYPE_OPTIONS: readonly string[] = [
   'Planeswalker',
   'Battle',
 ] as const;
+
+export interface RarityMetadata {
+  id: CardRarity;
+  label: string;
+  activeClass: string;
+}
+
+export const RARITY_METADATA: readonly RarityMetadata[] = [
+  {
+    id: 'common',
+    label: 'Common',
+    activeClass: 'border-slate-300/80 bg-slate-200/15 font-semibold text-slate-100',
+  },
+  {
+    id: 'uncommon',
+    label: 'Uncommon',
+    activeClass: 'border-sky-300/75 bg-sky-400/20 font-semibold text-sky-100',
+  },
+  {
+    id: 'rare',
+    label: 'Rare',
+    activeClass: 'border-amber-400/80 bg-amber-500/20 font-semibold text-amber-100',
+  },
+  {
+    id: 'mythic',
+    label: 'Mythic',
+    activeClass: 'border-orange-400/85 bg-orange-500/25 font-semibold text-orange-100',
+  },
+] as const;
+
+export const RARITY_BY_ID: Record<CardRarity, RarityMetadata> = Object.fromEntries(
+  RARITY_METADATA.map((item) => [item.id, item]),
+) as Record<CardRarity, RarityMetadata>;
 
 export const ROLE_METADATA: readonly RoleMetadata[] = [
   {
