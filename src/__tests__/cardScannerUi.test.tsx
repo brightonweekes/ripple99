@@ -3,6 +3,9 @@ import path from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
+  computeViewfinderFitMode,
+  getInitialMobileResultSheetMode,
+  ScannerMobileCompactResultBar,
   ScannerPermissionCard,
   ScannerResultPanel,
   ScannerSessionTray,
@@ -565,5 +568,70 @@ describe('Phase 5: Card Scanner UI, Lazy Entry Points & Workflow', () => {
       tone: 'emerald',
       message: 'Saved! Slide next card into frame',
     });
+  });
+
+  it('selects cover vs contain viewfinder fit mode to prevent vertical card-guide clipping on short/wide screens', () => {
+    // 16:9 webcam inside a standard 4:3 or square desktop viewfinder fills edge-to-edge (cover)
+    expect(computeViewfinderFitMode(800, 600, 1280, 720)).toBe('cover');
+    expect(computeViewfinderFitMode(500, 500, 1280, 720)).toBe('cover');
+
+    // 4:3 webcam inside a matching 4:3 or slightly wider (<= 8% tolerance) container stays full-bleed (cover)
+    expect(computeViewfinderFitMode(800, 600, 640, 480)).toBe('cover');
+    expect(computeViewfinderFitMode(700, 500, 640, 480)).toBe('cover');
+
+    // 4:3 webcam inside a wide/short laptop container (e.g. 720p laptop or expanded session tray) switches to contain
+    expect(computeViewfinderFitMode(700, 400, 640, 480)).toBe('contain');
+    expect(computeViewfinderFitMode(900, 350, 1280, 720)).toBe('contain');
+
+    // Portrait mobile phone with portrait rear camera (1080x1920) fills full-bleed (cover)
+    expect(computeViewfinderFitMode(390, 620, 1080, 1920)).toBe('cover');
+    expect(computeViewfinderFitMode(390, 500, 1080, 1920)).toBe('cover');
+
+    // Narrow tall phone with landscape camera switches to contain so card guide sides are never clipped
+    expect(computeViewfinderFitMode(360, 740, 1280, 720)).toBe('contain');
+
+    // Zero / degenerate dimensions safely default to cover
+    expect(computeViewfinderFitMode(0, 600, 640, 480)).toBe('cover');
+    expect(computeViewfinderFitMode(800, 0, 640, 480)).toBe('cover');
+  });
+
+  it('selects mobile result sheet mode by capture mode & camera state and renders compact mobile dock', () => {
+    // Rapid live camera keeps viewfinder open with compact dock; auto/single/photo upload expand immediately
+    expect(getInitialMobileResultSheetMode('rapid', true)).toBe('compact');
+    expect(getInitialMobileResultSheetMode('auto', true)).toBe('expanded');
+    expect(getInitialMobileResultSheetMode('single', true)).toBe('expanded');
+    expect(getInitialMobileResultSheetMode('rapid', false)).toBe('expanded');
+
+    const printing = makePrinting();
+    const scanResult: ScannedPrintingResult = {
+      primary: makeCandidate(),
+      alternatives: [],
+      confidence: 0.96,
+      autoLocked: true,
+      needsSetDisambiguation: true,
+      framesAgreed: 2,
+      latencyMs: 28,
+    };
+    const solRing = makeCompactCard({ id: 'sol-ring', name: 'Sol Ring', roles: ['ramp'] });
+    const compat = evaluateCommanderDeckCompatibility(solRing, printing, [], 0, true);
+
+    const compactHtml = renderToStaticMarkup(
+      <ScannerMobileCompactResultBar
+        result={scanResult}
+        selectedPrinting={printing}
+        selectedFinish="foil"
+        compatibility={compat}
+        onExpand={() => {}}
+        onAddToDeck={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+    expect(compactHtml).toContain('data-testid="scanner-mobile-compact-result"');
+    expect(compactHtml).toContain('Sol Ring');
+    expect(compactHtml).toContain('CMM #703');
+    expect(compactHtml).toContain('$12.00');
+    expect(compactHtml).toContain('data-testid="scanner-mobile-confirm-set-chip"');
+    expect(compactHtml).toContain('Confirm Set');
+    expect(compactHtml).toContain('Deck');
   });
 });

@@ -803,10 +803,10 @@ export function FilterSidebar({
         </div>
       </section>
 
-      {/* 6. Budget & Commander Eligibility */}
+      {/* 6. Budget Eligibility */}
       <section className="space-y-2.5 border-t border-slate-800/80 pt-3">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-          Budget &amp; Commander
+          Budget
         </h2>
 
         <div className="flex flex-wrap gap-1">

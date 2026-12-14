@@ -109,10 +109,10 @@ export function ScannerPermissionCard({
   return (
     <div
       data-testid="scanner-permission-card"
-      className="flex h-full min-h-[300px] flex-col items-center justify-center gap-4 p-6 text-center"
+      className="flex h-full min-h-[200px] flex-col items-center justify-center gap-3 overflow-y-auto p-4 text-center md:gap-4 md:p-6 xl:gap-5 xl:p-8 short:gap-2.5 short:p-3.5"
     >
       <div
-        className={`flex h-14 w-14 items-center justify-center rounded-2xl border ${
+        className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border md:h-14 md:w-14 xl:h-16 xl:w-16 ${
           isDenied || isError
             ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
             : isUnavailable
@@ -121,18 +121,18 @@ export function ScannerPermissionCard({
         }`}
       >
         {isRequesting ? (
-          <Loader2 className="h-7 w-7 animate-spin" />
+          <Loader2 className="h-6 w-6 animate-spin md:h-7 md:w-7" />
         ) : isDenied || isError ? (
-          <AlertTriangle className="h-7 w-7" />
+          <AlertTriangle className="h-6 w-6 md:h-7 md:w-7" />
         ) : isUnavailable ? (
-          <ImagePlus className="h-7 w-7" />
+          <ImagePlus className="h-6 w-6 md:h-7 md:w-7" />
         ) : (
-          <Camera className="h-7 w-7" />
+          <Camera className="h-6 w-6 md:h-7 md:w-7" />
         )}
       </div>
 
-      <div className="max-w-sm space-y-1.5">
-        <h3 className="text-base font-bold text-slate-100">
+      <div className="max-w-sm space-y-1.5 xl:max-w-md">
+        <h3 className="text-base font-bold text-slate-100 xl:text-lg">
           {isRequesting
             ? 'Requesting Camera Permission...'
             : isDenied
@@ -143,7 +143,7 @@ export function ScannerPermissionCard({
                   ? 'Camera Unavailable'
                   : 'Scan Physical MTG Cards'}
         </h3>
-        <p className="text-xs leading-relaxed text-slate-400">
+        <p className="text-xs leading-relaxed text-slate-400 xl:text-sm">
           {isRequesting
             ? 'Tap Allow in your browser prompt to start the live viewfinder.'
             : isDenied
@@ -164,7 +164,7 @@ export function ScannerPermissionCard({
             type="button"
             disabled={isRequesting}
             onClick={onEnableCamera}
-            className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-60 xl:px-5 xl:py-2.5 xl:text-sm"
           >
             <Camera className="h-4 w-4" />
             {isDenied || isError ? 'Try Camera Again' : 'Enable Camera'}
@@ -175,14 +175,14 @@ export function ScannerPermissionCard({
           type="button"
           disabled={!isWorkerReady}
           onClick={onTriggerUpload}
-          className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-semibold text-slate-100 transition hover:border-amber-400/60 hover:text-amber-200 disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-semibold text-slate-100 transition hover:border-amber-400/60 hover:text-amber-200 disabled:cursor-not-allowed disabled:opacity-50 xl:px-5 xl:py-2.5 xl:text-sm"
         >
           <ImagePlus className="h-4 w-4 text-amber-400" />
           Upload Card Photo
         </button>
       </div>
 
-      <p className="text-[11px] text-slate-500">
+      <p className="text-[11px] text-slate-500 xl:text-xs">
         Tip: You can also drag &amp; drop a photo anywhere here or press Ctrl+V to paste from clipboard.
       </p>
     </div>
@@ -238,14 +238,14 @@ export function ScannerResultPanel({
     return (
       <div
         data-testid="scanner-empty-result"
-        className="flex h-full min-h-[300px] flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 p-6 text-center"
+        className="flex h-full min-h-[180px] flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 p-5 text-center @lg:gap-4 @lg:p-8"
       >
-        <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-slate-800 bg-slate-900 text-amber-400/80">
-          <ScanLine className="h-6 w-6" />
+        <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-slate-800 bg-slate-900 text-amber-400/80 @lg:h-14 @lg:w-14">
+          <ScanLine className="h-6 w-6 @lg:h-7 @lg:w-7" />
         </div>
-        <div className="max-w-xs space-y-1">
-          <p className="text-sm font-semibold text-slate-200">Ready to Identify</p>
-          <p className="text-xs leading-relaxed text-slate-400">
+        <div className="max-w-xs space-y-1 @lg:max-w-sm @lg:space-y-1.5">
+          <p className="text-sm font-semibold text-slate-200 @lg:text-base">Ready to Identify</p>
+          <p className="text-xs leading-relaxed text-slate-400 @lg:text-sm">
             Center a card in the frame (or upload a photo). Exact art style, set, collector number,
             and live USD prices appear here automatically.
           </p>
@@ -269,53 +269,54 @@ export function ScannerResultPanel({
   return (
     <div
       data-testid="scanner-result-panel"
-      className="flex flex-col gap-3.5 rounded-2xl border border-slate-800 bg-slate-900/75 p-4"
+      className="flex h-full min-h-0 flex-col overflow-hidden bg-slate-900/75 md:rounded-2xl md:border md:border-slate-800"
     >
-      {/* Top Card Identity + Artwork Row */}
-      <div className="flex gap-3.5">
-        <div className="relative w-28 shrink-0 overflow-hidden rounded-xl border border-slate-700/80 bg-slate-950 shadow-lg sm:w-32">
-          {selectedPrinting.imageNormal ? (
-            <img
-              src={selectedPrinting.imageNormal}
-              alt={`${selectedPrinting.name} (${selectedPrinting.setCode.toUpperCase()} #${selectedPrinting.collectorNumber})`}
-              className="aspect-[63/88] w-full object-cover"
-            />
-          ) : (
-            <div className="flex aspect-[63/88] w-full items-center justify-center text-[11px] text-slate-500">
-              No preview
-            </div>
-          )}
-          <span
-            className={`absolute bottom-1.5 left-1.5 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold shadow ${
-              result.needsSetDisambiguation
-                ? 'bg-amber-500/95 text-slate-950'
-                : 'bg-emerald-500/95 text-slate-950'
-            }`}
-          >
-            {confidencePct}%
-          </span>
-        </div>
-
-        <div className="min-w-0 flex-1 space-y-2">
-          <div>
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <h3 className="text-base font-bold leading-snug text-slate-100">
-                {selectedPrinting.name}
-              </h3>
-              <span className="rounded-md border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
-                {methodLabel}
-              </span>
-            </div>
-            <p className="mt-0.5 text-xs text-slate-300">
-              <span className="font-semibold text-amber-200">{selectedPrinting.setName}</span>{' '}
-              <span className="font-mono text-slate-400">
-                ({selectedPrinting.setCode.toUpperCase()}) #{selectedPrinting.collectorNumber}
-              </span>
-              {selectedPrinting.releasedAt && (
-                <span className="text-slate-500"> · {selectedPrinting.releasedAt.slice(0, 4)}</span>
-              )}
-            </p>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 @md:gap-3.5 @md:p-4 @lg:gap-4 @lg:p-5 short:gap-2.5 short:p-3">
+        {/* Top Card Identity + Artwork Row */}
+        <div className="flex gap-3 @md:gap-3.5 @lg:gap-4">
+          <div className="relative w-24 shrink-0 overflow-hidden rounded-xl border border-slate-700/80 bg-slate-950 shadow-lg @sm:w-28 @md:w-32 @lg:w-36 @xl:w-44">
+            {selectedPrinting.imageNormal ? (
+              <img
+                src={selectedPrinting.imageNormal}
+                alt={`${selectedPrinting.name} (${selectedPrinting.setCode.toUpperCase()} #${selectedPrinting.collectorNumber})`}
+                className="aspect-[63/88] w-full object-cover"
+              />
+            ) : (
+              <div className="flex aspect-[63/88] w-full items-center justify-center text-[11px] text-slate-500">
+                No preview
+              </div>
+            )}
+            <span
+              className={`absolute bottom-1.5 left-1.5 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold shadow ${
+                result.needsSetDisambiguation
+                  ? 'bg-amber-500/95 text-slate-950'
+                  : 'bg-emerald-500/95 text-slate-950'
+              }`}
+            >
+              {confidencePct}%
+            </span>
           </div>
+
+          <div className="min-w-0 flex-1 space-y-2">
+            <div>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <h3 className="text-sm font-bold leading-snug text-slate-100 @md:text-base @lg:text-lg">
+                  {selectedPrinting.name}
+                </h3>
+                <span className="rounded-md border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
+                  {methodLabel}
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs text-slate-300 @lg:text-sm">
+                <span className="font-semibold text-amber-200">{selectedPrinting.setName}</span>{' '}
+                <span className="font-mono text-slate-400">
+                  ({selectedPrinting.setCode.toUpperCase()}) #{selectedPrinting.collectorNumber}
+                </span>
+                {selectedPrinting.releasedAt && (
+                  <span className="text-slate-500"> · {selectedPrinting.releasedAt.slice(0, 4)}</span>
+                )}
+              </p>
+            </div>
 
           {/* Art Style / Treatment Badges */}
           {selectedPrinting.treatmentLabels.length > 0 && (
@@ -407,7 +408,7 @@ export function ScannerResultPanel({
             </div>
             <div
               data-testid="scanner-active-price"
-              className="mt-0.5 font-mono text-2xl font-bold text-amber-300"
+              className="mt-0.5 font-mono text-xl font-bold text-amber-300 @md:text-2xl @lg:text-3xl"
             >
               {formatUsdPrice(activePrice)}
             </div>
@@ -427,7 +428,7 @@ export function ScannerResultPanel({
                   aria-pressed={isSelected}
                   data-testid={`finish-pill-${finish}`}
                   onClick={() => onSelectFinish(finish)}
-                  className={`flex flex-col items-center rounded-lg border px-2.5 py-1 text-center transition ${
+                  className={`flex min-h-[40px] flex-col items-center justify-center rounded-lg border px-2.5 py-1 text-center transition md:min-h-0 ${
                     isSelected
                       ? 'border-amber-400 bg-amber-500/20 text-amber-100'
                       : available
@@ -532,7 +533,7 @@ export function ScannerResultPanel({
         {showAllPrintings && (
           <div
             data-testid="scanner-all-printings-list"
-            className="mt-2 max-h-48 space-y-1.5 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/90 p-2"
+            className="mt-2 max-h-44 space-y-1.5 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/90 p-2 @lg:max-h-60"
           >
             {isLoadingAllPrintings ? (
               <div className="flex items-center justify-center gap-2 py-4 text-xs text-slate-400">
@@ -594,9 +595,10 @@ export function ScannerResultPanel({
           </div>
         )}
       </div>
+      </div>
 
-      {/* 1-Tap Action Buttons */}
-      <div className="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-3">
+      {/* 1-Tap Action Buttons (Pinned at Bottom of Result Panel) */}
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-slate-800 bg-slate-900/95 p-3 @md:px-4 @md:py-3 @lg:px-5 @lg:py-3.5 short:p-2.5">
         <button
           type="button"
           disabled={!compatibility?.canAddToDeck}
@@ -606,19 +608,21 @@ export function ScannerResultPanel({
               ? `Add to "${activeDeckName}"`
               : compatibility?.reason ?? 'Cannot add to active deck'
           }
-          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-xs font-bold text-slate-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+          className="inline-flex min-h-[40px] min-w-[116px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-xs font-bold text-slate-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500 md:min-h-0 @lg:py-2.5 @lg:text-sm"
         >
-          <Plus className="h-4 w-4" />
-          Add to Deck
+          <Plus className="h-4 w-4 shrink-0" />
+          <span className="truncate">Add to Deck</span>
         </button>
 
         <button
           type="button"
           onClick={onSaveToSessionAndNext}
-          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-emerald-500/50 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-200 transition hover:bg-emerald-500/25"
+          className="inline-flex min-h-[40px] min-w-[140px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-emerald-500/50 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-200 transition hover:bg-emerald-500/25 md:min-h-0 @lg:py-2.5 @lg:text-sm"
         >
-          <Check className="h-4 w-4" />
-          {targetCollectionName ? `Add to ${targetCollectionName} & Next` : 'Save & Scan Next'}
+          <Check className="h-4 w-4 shrink-0" />
+          <span className="truncate">
+            {targetCollectionName ? `Add to ${targetCollectionName} & Next` : 'Save & Scan Next'}
+          </span>
         </button>
 
         {onInspectCard && resolvedCard && (
@@ -626,7 +630,7 @@ export function ScannerResultPanel({
             type="button"
             onClick={onInspectCard}
             title="Inspect synergies, rulings, and budget swaps"
-            className="inline-flex items-center justify-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-sky-400/60 hover:text-sky-200"
+            className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-sky-400/60 hover:text-sky-200 md:min-h-0 @lg:py-2.5 @lg:text-sm"
           >
             <Eye className="h-3.5 w-3.5" />
             Inspect
@@ -636,9 +640,140 @@ export function ScannerResultPanel({
         <button
           type="button"
           onClick={onScanNext}
-          className="inline-flex items-center justify-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-slate-500 hover:text-white"
+          className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-slate-500 hover:text-white md:min-h-0 @lg:py-2.5 @lg:text-sm"
         >
           Skip
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export type MobileResultSheetMode = 'compact' | 'expanded';
+
+/**
+ * Picks the initial mobile result presentation when a card matches:
+ * - Rapid live camera mode keeps the viewfinder open with a compact bottom dock.
+ * - Auto, single-shot, or photo-upload scans open the full result sheet immediately.
+ */
+export function getInitialMobileResultSheetMode(
+  captureMode: ScanCaptureMode,
+  cameraActive: boolean,
+): MobileResultSheetMode {
+  return cameraActive && captureMode === 'rapid' ? 'compact' : 'expanded';
+}
+
+export interface ScannerMobileCompactResultBarProps {
+  result: ScannedPrintingResult;
+  selectedPrinting: ScryfallPrintingInfo;
+  selectedFinish: CardFinish;
+  compatibility: DeckCompatibilityStatus | null;
+  onExpand: () => void;
+  onAddToDeck: () => void;
+  onDismiss: () => void;
+}
+
+export function ScannerMobileCompactResultBar({
+  result,
+  selectedPrinting,
+  selectedFinish,
+  compatibility,
+  onExpand,
+  onAddToDeck,
+  onDismiss,
+}: ScannerMobileCompactResultBarProps) {
+  const activePrice = selectPriceForFinish(selectedPrinting.prices, selectedFinish);
+  const confidencePct = Math.round(Math.max(0, Math.min(1, result.confidence)) * 100);
+
+  return (
+    <div
+      data-testid="scanner-mobile-compact-result"
+      className="flex shrink-0 items-center gap-2.5 border-t border-slate-800 bg-slate-900/95 px-3 py-2 shadow-lg md:hidden"
+    >
+      <button
+        type="button"
+        onClick={onExpand}
+        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+      >
+        <div className="relative h-14 w-10 shrink-0 overflow-hidden rounded-lg border border-slate-700/80 bg-slate-950">
+          {selectedPrinting.imageSmall || selectedPrinting.imageNormal ? (
+            <img
+              src={selectedPrinting.imageSmall || selectedPrinting.imageNormal}
+              alt={selectedPrinting.name}
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center text-[9px] text-slate-500">
+              MTG
+            </div>
+          )}
+          <span
+            className={`absolute bottom-0.5 left-0.5 rounded px-1 font-mono text-[9px] font-bold ${
+              result.needsSetDisambiguation
+                ? 'bg-amber-500/95 text-slate-950'
+                : 'bg-emerald-500/95 text-slate-950'
+            }`}
+          >
+            {confidencePct}%
+          </span>
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-sm font-bold text-slate-100">
+              {selectedPrinting.name}
+            </span>
+            {result.needsSetDisambiguation && (
+              <span
+                data-testid="scanner-mobile-confirm-set-chip"
+                className="shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-200 ring-1 ring-amber-400/40"
+              >
+                Confirm Set
+              </span>
+            )}
+          </div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+            <span className="font-mono font-semibold text-slate-300">
+              {selectedPrinting.setCode.toUpperCase()} #{selectedPrinting.collectorNumber}
+            </span>
+            <span className="rounded bg-slate-800 px-1 text-[10px] text-slate-300">
+              {formatFinishLabel(selectedFinish)}
+            </span>
+            <span className="font-mono text-xs font-bold text-amber-300">
+              {formatUsdPrice(activePrice)}
+            </span>
+          </div>
+        </div>
+      </button>
+
+      <div className="flex shrink-0 items-center gap-1.5">
+        <button
+          type="button"
+          disabled={!compatibility?.canAddToDeck}
+          onClick={onAddToDeck}
+          aria-label={`Add ${selectedPrinting.name} to deck`}
+          className="inline-flex h-9 items-center gap-1 rounded-xl bg-amber-500 px-2.5 text-xs font-bold text-slate-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          Deck
+        </button>
+
+        <button
+          type="button"
+          onClick={onExpand}
+          aria-label="Expand scan details"
+          className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700 bg-slate-950 text-slate-200 hover:border-amber-400/60 hover:text-amber-200"
+        >
+          <ChevronUp className="h-4 w-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Dismiss current scan result"
+          className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-800 bg-slate-950 text-slate-400 hover:border-slate-600 hover:text-white"
+        >
+          <X className="h-4 w-4" />
         </button>
       </div>
     </div>
@@ -677,94 +812,116 @@ export function ScannerSessionTray({
   );
 
   return (
-    <section
-      data-testid="scanner-session-tray"
-      className="border-t border-slate-800 bg-slate-950/95"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
-        <button
-          type="button"
+    <>
+      {expanded && (
+        <div
+          aria-hidden="true"
           onClick={onToggleExpanded}
-          aria-expanded={expanded}
-          className="inline-flex items-center gap-2 text-left text-xs font-semibold text-slate-200 hover:text-amber-200"
-        >
-          <Layers className="h-4 w-4 text-amber-400" />
-          <span>Scan Session Tray</span>
-          <span className="rounded-md bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] text-slate-200">
-            {summary.totalCards} {summary.totalCards === 1 ? 'card' : 'cards'}
-          </span>
-          <span
-            data-testid="scanner-session-total"
-            className="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-300"
-          >
-            Est. {formatUsdPrice(summary.totalUsd)}
-          </span>
-          {expanded ? (
-            <ChevronDown className="h-4 w-4 text-slate-400" />
-          ) : (
-            <ChevronUp className="h-4 w-4 text-slate-400" />
-          )}
-        </button>
-
-        {records.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              disabled={legalCount === 0 || isBulkAdding}
-              onClick={onAddAllLegalToDeck}
-              className="inline-flex items-center gap-1 rounded-lg bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-200 ring-1 ring-amber-400/40 transition hover:bg-amber-500/30 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {isBulkAdding ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
-              ) : (
-                <Plus className="h-3 w-3" />
-              )}
-              Add Legal ({legalCount})
-            </button>
-
-            <button
-              type="button"
-              onClick={onCopyText}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-slate-500"
-            >
-              {copiedFeedback ? (
-                <Check className="h-3 w-3 text-emerald-400" />
-              ) : (
-                <Copy className="h-3 w-3 text-slate-400" />
-              )}
-              {copiedFeedback ? 'Copied' : 'Copy Text'}
-            </button>
-
-            <button
-              type="button"
-              onClick={onDownloadCsv}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-slate-500"
-            >
-              <Download className="h-3 w-3 text-slate-400" />
-              CSV
-            </button>
-
-            <button
-              type="button"
-              onClick={onClearSession}
-              title="Clear scan session tray"
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-400 transition hover:border-rose-500/40 hover:text-rose-300"
-            >
-              <Trash2 className="h-3 w-3" />
-              Clear
-            </button>
+          className="absolute inset-0 z-20 bg-slate-950/65 backdrop-blur-[1px] md:hidden"
+        />
+      )}
+      <section
+        data-testid="scanner-session-tray"
+        className={`shrink-0 border-t border-slate-800 bg-slate-950/95 max-md:pb-[env(safe-area-inset-bottom)] ${
+          expanded
+            ? 'max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:z-30 max-md:flex max-md:max-h-[78dvh] max-md:flex-col max-md:rounded-t-2xl max-md:border-t max-md:border-slate-700 max-md:shadow-2xl'
+            : ''
+        }`}
+      >
+        {expanded && (
+          <div className="flex justify-center pt-2 md:hidden" aria-hidden="true">
+            <div className="h-1 w-10 rounded-full bg-slate-700" />
           </div>
         )}
-      </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 md:px-4 md:py-2.5 xl:px-5 short:py-1.5">
+          <button
+            type="button"
+            onClick={onToggleExpanded}
+            aria-expanded={expanded}
+            className="inline-flex min-h-[32px] items-center gap-1.5 text-left text-xs font-semibold text-slate-200 hover:text-amber-200 sm:gap-2"
+          >
+            <Layers className="h-4 w-4 shrink-0 text-amber-400" />
+            <span className="hidden sm:inline">Scan Session Tray</span>
+            <span className="sm:hidden">Session Tray</span>
+            <span className="rounded-md bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] text-slate-200">
+              {summary.totalCards} {summary.totalCards === 1 ? 'card' : 'cards'}
+            </span>
+            <span
+              data-testid="scanner-session-total"
+              className="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-300"
+            >
+              Est. {formatUsdPrice(summary.totalUsd)}
+            </span>
+            {expanded ? (
+              <ChevronDown className="h-4 w-4 text-slate-400" />
+            ) : (
+              <ChevronUp className="h-4 w-4 text-slate-400" />
+            )}
+          </button>
 
-      {expanded && (
-        <div className="max-h-52 overflow-y-auto border-t border-slate-800/80 px-4 py-2.5">
+          {records.length > 0 && (
+            <div
+              className={`flex-wrap items-center gap-1.5 ${
+                expanded ? 'flex' : 'hidden sm:flex'
+              }`}
+            >
+              <button
+                type="button"
+                disabled={legalCount === 0 || isBulkAdding}
+                onClick={onAddAllLegalToDeck}
+                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-200 ring-1 ring-amber-400/40 transition hover:bg-amber-500/30 disabled:cursor-not-allowed disabled:opacity-50 md:min-h-0"
+              >
+                {isBulkAdding ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Plus className="h-3 w-3" />
+                )}
+                Add Legal ({legalCount})
+              </button>
+
+              <button
+                type="button"
+                onClick={onCopyText}
+                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-slate-500 md:min-h-0"
+              >
+                {copiedFeedback ? (
+                  <Check className="h-3 w-3 text-emerald-400" />
+                ) : (
+                  <Copy className="h-3 w-3 text-slate-400" />
+                )}
+                {copiedFeedback ? 'Copied' : 'Copy Text'}
+              </button>
+
+              <button
+                type="button"
+                onClick={onDownloadCsv}
+                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-slate-500 md:min-h-0"
+              >
+                <Download className="h-3 w-3 text-slate-400" />
+                CSV
+              </button>
+
+              <button
+                type="button"
+                onClick={onClearSession}
+                title="Clear scan session tray"
+                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-400 transition hover:border-rose-500/40 hover:text-rose-300 md:min-h-0"
+              >
+                <Trash2 className="h-3 w-3" />
+                Clear
+              </button>
+            </div>
+          )}
+        </div>
+
+        {expanded && (
+          <div className="min-h-0 overflow-y-auto border-t border-slate-800/80 px-3 py-2 max-md:flex-1 md:max-h-[min(28dvh,14rem)] md:px-4 md:py-2.5 xl:max-h-[min(30dvh,16rem)] xl:px-5 md:short:max-h-[min(26dvh,9.5rem)]">
           {records.length === 0 ? (
             <p className="py-3 text-center text-xs text-slate-500">
               Saved scans appear here with exact set, finish, and running USD total.
             </p>
           ) : (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
               {records.map((item) => (
                 <div
                   key={item.id}
@@ -811,9 +968,9 @@ export function ScannerSessionTray({
                       type="button"
                       aria-label={`Decrease ${item.name}`}
                       onClick={() => onUpdateQuantity(item.id, item.quantity - 1)}
-                      className="flex h-6 w-6 items-center justify-center rounded-md border border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500"
+                      className="flex h-8 w-8 items-center justify-center rounded-md border border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500 md:h-6 md:w-6"
                     >
-                      <Minus className="h-3 w-3" />
+                      <Minus className="h-3.5 w-3.5 md:h-3 md:w-3" />
                     </button>
                     <span className="w-5 text-center font-mono text-xs font-bold text-slate-100">
                       {item.quantity}
@@ -822,9 +979,9 @@ export function ScannerSessionTray({
                       type="button"
                       aria-label={`Increase ${item.name}`}
                       onClick={() => onUpdateQuantity(item.id, item.quantity + 1)}
-                      className="flex h-6 w-6 items-center justify-center rounded-md border border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500"
+                      className="flex h-8 w-8 items-center justify-center rounded-md border border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500 md:h-6 md:w-6"
                     >
-                      <Plus className="h-3 w-3" />
+                      <Plus className="h-3.5 w-3.5 md:h-3 md:w-3" />
                     </button>
                   </div>
                 </div>
@@ -833,7 +990,8 @@ export function ScannerSessionTray({
           )}
         </div>
       )}
-    </section>
+      </section>
+    </>
   );
 }
 
@@ -863,6 +1021,32 @@ function drawRoundedRectPath(
   ctx.closePath();
 }
 
+export type ViewfinderFitMode = 'cover' | 'contain';
+
+/**
+ * Chooses `<video>` and overlay canvas fit mode so the upright 63:88 card guide
+ * is never clipped vertically or horizontally (on short laptops, portrait phones,
+ * or mismatched camera orientations) while filling containers edge-to-edge
+ * whenever the guide fits comfortably inside the viewport.
+ */
+export function computeViewfinderFitMode(
+  containerWidth: number,
+  containerHeight: number,
+  frameWidth: number,
+  frameHeight: number,
+): ViewfinderFitMode {
+  if (containerWidth <= 0 || containerHeight <= 0 || frameWidth <= 0 || frameHeight <= 0) {
+    return 'cover';
+  }
+  const guide = computeGuideRect(frameWidth, frameHeight);
+  const coverScale = Math.max(containerWidth / frameWidth, containerHeight / frameHeight);
+  const renderedGuideW = guide.width * coverScale;
+  const renderedGuideH = guide.height * coverScale;
+  const fitsComfortably =
+    renderedGuideH <= containerHeight * 0.86 && renderedGuideW <= containerWidth * 0.92;
+  return fitsComfortably ? 'cover' : 'contain';
+}
+
 function drawViewfinderOverlayCanvas(
   canvas: HTMLCanvasElement,
   visuals: {
@@ -872,7 +1056,7 @@ function drawViewfinderOverlayCanvas(
     isLocked: boolean;
     needsDisambiguation: boolean;
   },
-): void {
+): ViewfinderFitMode {
   const rect = canvas.getBoundingClientRect();
   const cssW = Math.max(1, Math.round(rect.width || canvas.clientWidth || 640));
   const cssH = Math.max(1, Math.round(rect.height || canvas.clientHeight || 480));
@@ -885,17 +1069,22 @@ function drawViewfinderOverlayCanvas(
     canvas.height = targetH;
   }
 
+  // Match `<video>` object-cover / object-contain coordinate mapping identically
+  const fw = Math.max(1, visuals.frameWidth);
+  const fh = Math.max(1, visuals.frameHeight);
+  const fitMode = computeViewfinderFitMode(cssW, cssH, fw, fh);
+
   const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+  if (!ctx) return fitMode;
 
   ctx.save();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, cssW, cssH);
 
-  // Match `<video className="object-cover">` coordinate mapping identically
-  const fw = Math.max(1, visuals.frameWidth);
-  const fh = Math.max(1, visuals.frameHeight);
-  const scale = Math.max(cssW / fw, cssH / fh);
+  const scale =
+    fitMode === 'contain'
+      ? Math.min(cssW / fw, cssH / fh)
+      : Math.max(cssW / fw, cssH / fh);
   const offsetX = (cssW - fw * scale) * 0.5;
   const offsetY = (cssH - fh * scale) * 0.5;
   const mapX = (x: number) => x * scale + offsetX;
@@ -958,6 +1147,7 @@ function drawViewfinderOverlayCanvas(
   }
 
   ctx.restore();
+  return fitMode;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1013,6 +1203,9 @@ export function CardScannerModal({
   const [localTargetColId, setLocalTargetColId] = useState<string>('');
   const [quickColName, setQuickColName] = useState('');
   const [showQuickNewCol, setShowQuickNewCol] = useState(false);
+  const [viewfinderFitMode, setViewfinderFitMode] = useState<ViewfinderFitMode>('cover');
+  const [mobileResultSheetMode, setMobileResultSheetMode] =
+    useState<MobileResultSheetMode>('compact');
 
   const effectiveTargetColId =
     targetCollectionId ||
@@ -1022,20 +1215,46 @@ export function CardScannerModal({
     '';
   const activeTargetCol = collections.find((c) => c.id === effectiveTargetColId) ?? null;
 
+  const viewfinderContainerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const scratchCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const schedulePumpRef = useRef<(() => void) | null>(null);
   const lastVideoMediaTimeRef = useRef<number>(-1);
+  const latestVisualsRef = useRef<{
+    frameWidth: number;
+    frameHeight: number;
+    quad: CardQuad | null;
+    isLocked: boolean;
+    needsDisambiguation: boolean;
+  } | null>(null);
 
   const camera = useCardScannerCamera();
 
-  const handleLiveFrameVisuals = useCallback((visuals: LiveFrameVisuals) => {
-    const canvas = overlayCanvasRef.current;
-    if (!canvas) return;
-    drawViewfinderOverlayCanvas(canvas, visuals);
-  }, []);
+  const renderViewfinderOverlay = useCallback(
+    (visuals: {
+      frameWidth: number;
+      frameHeight: number;
+      quad: CardQuad | null;
+      isLocked: boolean;
+      needsDisambiguation: boolean;
+    }) => {
+      latestVisualsRef.current = visuals;
+      const canvas = overlayCanvasRef.current;
+      if (!canvas) return;
+      const nextFit = drawViewfinderOverlayCanvas(canvas, visuals);
+      setViewfinderFitMode((prev) => (prev === nextFit ? prev : nextFit));
+    },
+    [],
+  );
+
+  const handleLiveFrameVisuals = useCallback(
+    (visuals: LiveFrameVisuals) => {
+      renderViewfinderOverlay(visuals);
+    },
+    [renderViewfinderOverlay],
+  );
 
   const handleWorkerFrameComplete = useCallback(() => {
     schedulePumpRef.current?.();
@@ -1074,20 +1293,55 @@ export function CardScannerModal({
       void video.play().catch(() => {
         // Autoplay policy handled because video is muted + playsInline
       });
-      const overlay = overlayCanvasRef.current;
-      if (overlay) {
-        drawViewfinderOverlayCanvas(overlay, {
-          frameWidth: camera.resolution?.width ?? 640,
-          frameHeight: camera.resolution?.height ?? 480,
-          quad: null,
-          isLocked: false,
-          needsDisambiguation: false,
-        });
-      }
+      renderViewfinderOverlay({
+        frameWidth: camera.resolution?.width ?? 640,
+        frameHeight: camera.resolution?.height ?? 480,
+        quad: null,
+        isLocked: false,
+        needsDisambiguation: false,
+      });
     } else {
       video.srcObject = null;
+      latestVisualsRef.current = null;
     }
-  }, [camera.resolution?.height, camera.resolution?.width, camera.stream]);
+  }, [camera.resolution?.height, camera.resolution?.width, camera.stream, renderViewfinderOverlay]);
+
+  // Keep overlay canvas & video object-fit synchronized whenever the modal or viewport resizes
+  useEffect(() => {
+    if (!open || camera.state !== 'active') return;
+    const container = viewfinderContainerRef.current;
+    if (!container) return;
+
+    const syncOverlayToContainer = () => {
+      const visuals = latestVisualsRef.current ?? {
+        frameWidth: camera.resolution?.width ?? 640,
+        frameHeight: camera.resolution?.height ?? 480,
+        quad: null,
+        isLocked: false,
+        needsDisambiguation: false,
+      };
+      renderViewfinderOverlay(visuals);
+    };
+
+    syncOverlayToContainer();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(() => {
+        syncOverlayToContainer();
+      });
+      observer.observe(container);
+      return () => observer.disconnect();
+    }
+
+    window.addEventListener('resize', syncOverlayToContainer);
+    return () => window.removeEventListener('resize', syncOverlayToContainer);
+  }, [
+    camera.resolution?.height,
+    camera.resolution?.width,
+    camera.state,
+    open,
+    renderViewfinderOverlay,
+  ]);
 
   // Stop camera cleanly if modal closes
   useEffect(() => {
@@ -1095,6 +1349,20 @@ export function CardScannerModal({
       stopCameraRef.current();
     }
   }, [open]);
+
+  // Set default mobile result sheet mode whenever a new scan result arrives
+  const activeResultPrimaryId = session.activeResult?.primary.scryfallId ?? null;
+  useEffect(() => {
+    if (!session.activeResult) {
+      setMobileResultSheetMode('compact');
+      return;
+    }
+    const nextMode = getInitialMobileResultSheetMode(captureMode, camera.state === 'active');
+    setMobileResultSheetMode(nextMode);
+    if (nextMode === 'expanded') {
+      setTrayExpanded(false);
+    }
+  }, [activeResultPrimaryId, camera.state, captureMode, session.activeResult]);
 
   // Escape key closes modal (unless CardDetailModal is stacked above)
   useEffect(() => {
@@ -1479,6 +1747,10 @@ export function CardScannerModal({
       session.workerError?.toLowerCase().includes('not available') ||
       session.workerError?.toLowerCase().includes('manifest'));
 
+  const hasMobileResult = Boolean(session.activeResult && session.selectedPrinting);
+  const isMobileResultExpanded = hasMobileResult && mobileResultSheetMode === 'expanded';
+  const isCameraActive = camera.state === 'active';
+
   return (
     <div
       role="dialog"
@@ -1490,7 +1762,7 @@ export function CardScannerModal({
       }}
       onDragLeave={() => setIsDragOver(false)}
       onDrop={handleDrop}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-2 backdrop-blur-sm sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-0 backdrop-blur-sm md:p-4 lg:p-5 xl:p-6 md:short:p-1.5 compact-h:p-0"
     >
       <input
         ref={fileInputRef}
@@ -1502,23 +1774,27 @@ export function CardScannerModal({
       />
 
       <div
-        className={`flex max-h-[95vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border bg-slate-950 shadow-2xl transition ${
-          isDragOver ? 'border-amber-400 ring-2 ring-amber-400/40' : 'border-slate-800'
+        data-testid="card-scanner-dialog"
+        className={`relative flex h-[100dvh] max-h-[100dvh] w-full flex-col overflow-hidden bg-slate-950 shadow-2xl transition max-md:pt-[env(safe-area-inset-top)] md:h-[min(94dvh,1120px)] md:max-h-[96dvh] md:max-w-[1840px] md:rounded-2xl md:border lg:h-[min(92dvh,1120px)] md:short:h-[96dvh] compact-h:h-[100dvh] compact-h:max-h-[100dvh] compact-h:rounded-none compact-h:border-0 ${
+          isDragOver ? 'md:border-amber-400 md:ring-2 md:ring-amber-400/40' : 'md:border-slate-800'
         }`}
       >
-        {/* Top Modal Header Bar */}
-        <header className="flex items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/80 px-4 py-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <div className="mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/35">
+        {/* Top Modal Header Bar (single-row on mobile, expanded controls on md+) */}
+        <header className="flex shrink-0 items-center justify-between gap-1.5 border-b border-slate-800 bg-slate-900/80 px-2.5 py-2 md:gap-2 md:px-4 md:py-2.5 xl:px-5 short:py-1.5">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 md:flex-wrap">
+            <div className="mr-0.5 hidden h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/35 md:flex">
               <ScanLine className="h-4 w-4" />
             </div>
+            <span className="mr-1.5 hidden text-sm font-bold tracking-tight text-slate-100 lg:inline">
+              Card Scanner
+            </span>
 
-            {camera.state === 'active' && camera.torchSupported && (
+            {isCameraActive && camera.torchSupported && (
               <button
                 type="button"
                 onClick={() => void camera.toggleTorch()}
                 title={camera.torchEnabled ? 'Turn off flashlight' : 'Turn on flashlight'}
-                className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-xs font-semibold transition ${
+                className={`hidden h-8 items-center gap-1 rounded-lg border px-2 text-xs font-semibold transition md:inline-flex ${
                   camera.torchEnabled
                     ? 'border-amber-400 bg-amber-500/20 text-amber-200'
                     : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
@@ -1529,19 +1805,19 @@ export function CardScannerModal({
                 ) : (
                   <FlashlightOff className="h-3.5 w-3.5" />
                 )}
-                <span className="hidden sm:inline">Light</span>
+                <span>Light</span>
               </button>
             )}
 
-            {camera.state === 'active' && camera.devices.length >= 2 && (
+            {isCameraActive && camera.devices.length >= 2 && (
               <button
                 type="button"
                 onClick={() => void camera.switchCamera()}
                 title="Switch camera lens"
-                className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 text-xs font-semibold text-slate-300 hover:border-slate-500 hover:text-white"
+                className="hidden h-8 items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 text-xs font-semibold text-slate-300 hover:border-slate-500 hover:text-white md:inline-flex"
               >
                 <SwitchCamera className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">Switch</span>
+                <span>Switch</span>
               </button>
             )}
 
@@ -1553,7 +1829,7 @@ export function CardScannerModal({
                 value={session.lockedSetCode ?? ''}
                 onChange={(e) => session.setLockedSetCode(e.target.value || null)}
                 title="Lock to one set when scanning bulk from a single expansion"
-                className={`h-8 max-w-[125px] truncate rounded-lg border px-2 text-xs font-semibold outline-none transition sm:max-w-[165px] ${
+                className={`h-8 min-w-0 max-w-[110px] shrink truncate rounded-lg border px-2 text-xs font-semibold outline-none transition min-[400px]:max-w-[140px] sm:max-w-[175px] xl:max-w-[220px] ${
                   session.lockedSetCode
                     ? 'border-amber-400/60 bg-amber-500/15 text-amber-200'
                     : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
@@ -1584,7 +1860,7 @@ export function CardScannerModal({
                     ? 'Auto-Scan: locks and pauses on each card (tap to switch to Single-Shot)'
                     : 'Single-Shot: manual capture button (tap to switch to Rapid)'
               }
-              className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold transition ${
+              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 text-xs font-semibold transition sm:px-2.5 ${
                 captureMode === 'rapid'
                   ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
                   : captureMode === 'auto'
@@ -1605,7 +1881,7 @@ export function CardScannerModal({
               onClick={() => setSoundEnabled((s) => !s)}
               aria-label={soundEnabled ? 'Mute scan sound' : 'Enable scan sound'}
               title={soundEnabled ? 'Sound & haptics on' : 'Sound & haptics muted'}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500 hover:text-white"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500 hover:text-white"
             >
               {soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
             </button>
@@ -1614,8 +1890,9 @@ export function CardScannerModal({
               type="button"
               disabled={!session.isWorkerReady}
               onClick={() => fileInputRef.current?.click()}
+              aria-label="Upload card photo"
               title="Upload card photo from device"
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs font-semibold text-slate-200 transition hover:border-amber-400/60 hover:text-amber-200 disabled:opacity-50"
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 text-xs font-semibold text-slate-200 transition hover:border-amber-400/60 hover:text-amber-200 disabled:opacity-50 sm:px-2.5"
             >
               <ImagePlus className="h-3.5 w-3.5 text-amber-400" />
               <span className="hidden sm:inline">Upload</span>
@@ -1632,51 +1909,57 @@ export function CardScannerModal({
           </button>
         </header>
 
-        {/* Target Collection Bar */}
+        {/* Target Collection Bar (compact single-row on mobile) */}
         {collections.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-900/50 px-4 py-2 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-300">
-                <BookMarked className="h-3.5 w-3.5 text-amber-400" />
-                Save scanned cards to:
-              </span>
-              <select
-                aria-label="Target collection for scanned cards"
-                data-testid="scanner-target-collection-select"
-                value={effectiveTargetColId}
-                onChange={(e) => {
-                  const id = e.target.value;
-                  setLocalTargetColId(id);
-                  onSelectTargetCollection?.(id);
-                }}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-semibold text-amber-200 outline-none focus:border-amber-400"
-              >
-                {collections.map((col) => (
-                  <option key={col.id} value={col.id}>
-                    {col.name} ({col.totalCards})
-                  </option>
-                ))}
-              </select>
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-900/50 px-2.5 py-1.5 text-xs md:flex-wrap md:px-4 md:py-2 xl:px-5 short:py-1.5">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 md:flex-initial md:flex-wrap md:gap-2">
+              {(!showQuickNewCol || !onCreateQuickCollection) && (
+                <>
+                  <span className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-slate-300">
+                    <BookMarked className="h-3.5 w-3.5 text-amber-400" />
+                    <span className="hidden sm:inline">Save scanned cards to:</span>
+                  </span>
+                  <select
+                    aria-label="Target collection for scanned cards"
+                    data-testid="scanner-target-collection-select"
+                    value={effectiveTargetColId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setLocalTargetColId(id);
+                      onSelectTargetCollection?.(id);
+                    }}
+                    className="min-w-0 flex-1 truncate rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs font-semibold text-amber-200 outline-none focus:border-amber-400 sm:max-w-[260px] sm:flex-initial sm:px-2.5 lg:max-w-[320px]"
+                  >
+                    {collections.map((col) => (
+                      <option key={col.id} value={col.id}>
+                        {col.name} ({col.totalCards})
+                      </option>
+                    ))}
+                  </select>
 
-              {onCreateQuickCollection && !showQuickNewCol && (
-                <button
-                  type="button"
-                  onClick={() => setShowQuickNewCol(true)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-semibold text-slate-300 hover:border-amber-400/50 hover:text-amber-200"
-                >
-                  <Plus className="h-3 w-3" />
-                  New Collection
-                </button>
+                  {onCreateQuickCollection && (
+                    <button
+                      type="button"
+                      onClick={() => setShowQuickNewCol(true)}
+                      aria-label="New Collection"
+                      title="Create new collection"
+                      className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2 text-[11px] font-semibold text-slate-300 hover:border-amber-400/50 hover:text-amber-200"
+                    >
+                      <Plus className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+                      <span className="hidden sm:inline">New Collection</span>
+                    </button>
+                  )}
+                </>
               )}
 
               {showQuickNewCol && onCreateQuickCollection && (
-                <div className="flex items-center gap-1">
+                <div className="flex min-w-0 flex-1 items-center gap-1 sm:flex-initial">
                   <input
                     type="text"
                     value={quickColName}
                     onChange={(e) => setQuickColName(e.target.value)}
                     placeholder="Collection name..."
-                    className="w-36 rounded-lg border border-amber-500/45 bg-slate-950 px-2 py-1 text-xs text-slate-100 outline-none"
+                    className="min-w-0 flex-1 rounded-lg border border-amber-500/45 bg-slate-950 px-2 py-1 text-xs text-slate-100 outline-none sm:w-40 sm:flex-initial"
                   />
                   <button
                     type="button"
@@ -1691,27 +1974,29 @@ export function CardScannerModal({
                         setShowQuickNewCol(false);
                       });
                     }}
-                    className="rounded-lg bg-amber-500 px-2 py-1 text-[11px] font-bold text-slate-950 disabled:opacity-40"
+                    className="shrink-0 rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-slate-950 disabled:opacity-40"
                   >
                     Create
                   </button>
                   <button
                     type="button"
+                    aria-label="Cancel new collection"
                     onClick={() => {
                       setShowQuickNewCol(false);
                       setQuickColName('');
                     }}
-                    className="rounded-lg border border-slate-700 px-1.5 py-1 text-[11px] text-slate-400 hover:text-white"
+                    className="shrink-0 rounded-lg border border-slate-700 px-1.5 py-1 text-[11px] text-slate-400 hover:text-white"
                   >
-                    <X className="h-3 w-3" />
+                    <X className="h-3.5 w-3.5" />
                   </button>
                 </div>
               )}
             </div>
 
-            {activeTargetCol && (
-              <span className="font-mono text-[11px] text-emerald-300">
-                ${activeTargetCol.estimatedUsd.toFixed(2)} USD · {activeTargetCol.totalCards} cards
+            {activeTargetCol && !showQuickNewCol && (
+              <span className="shrink-0 font-mono text-[11px] text-emerald-300">
+                ${activeTargetCol.estimatedUsd.toFixed(2)}
+                <span className="hidden sm:inline"> USD · {activeTargetCol.totalCards} cards</span>
               </span>
             )}
           </div>
@@ -1719,7 +2004,7 @@ export function CardScannerModal({
 
         {/* One-Time Offline Index Sync Progress / Error Banner */}
         {!session.isWorkerReady && (
-          <div className="border-b border-slate-800 bg-slate-900/60 px-4 py-2.5">
+          <div className="shrink-0 border-b border-slate-800 bg-slate-900/60 px-3 py-2 md:px-4 md:py-2.5 xl:px-5 short:py-1.5">
             {session.workerError ? (
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex items-start gap-2 text-rose-200">
@@ -1767,19 +2052,28 @@ export function CardScannerModal({
           </div>
         )}
 
-        {/* Main 2-Column Scanner Body */}
-        <div className="grid flex-1 grid-cols-1 gap-4 overflow-y-auto p-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-          {/* Left Column: Viewfinder / Camera Permission / Drop Zone */}
-          <div className="flex flex-col gap-2.5">
-            <div className="relative aspect-[4/3] w-full overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 sm:aspect-[16/11] lg:aspect-[4/3]">
-              {camera.state === 'active' ? (
+        {/* Main Scanner Body: Full-height viewfinder + bottom sheet on mobile; 2-column grid on md+ */}
+        <div
+          data-testid="scanner-workspace-grid"
+          className="relative flex min-h-0 flex-1 flex-col overflow-hidden md:grid md:grid-cols-[minmax(0,1.05fr)_minmax(320px,0.95fr)] md:gap-4 md:p-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(380px,0.85fr)] xl:grid-cols-[minmax(0,1.25fr)_minmax(440px,560px)] xl:gap-5 xl:p-5 2xl:grid-cols-[minmax(0,1.3fr)_minmax(480px,620px)] md:short:gap-2.5 md:short:p-2.5"
+        >
+          {/* Left Column (Full-Bleed Viewfinder on Mobile) */}
+          <div className="flex min-h-0 flex-1 flex-col">
+            <div
+              ref={viewfinderContainerRef}
+              data-testid="scanner-viewfinder-frame"
+              className="relative h-full min-h-0 w-full flex-1 overflow-hidden bg-slate-950 md:rounded-2xl md:border md:border-slate-800"
+            >
+              {isCameraActive ? (
                 <>
                   <video
                     ref={videoRef}
                     playsInline
                     muted
                     autoPlay
-                    className="h-full w-full object-cover"
+                    className={`h-full w-full ${
+                      viewfinderFitMode === 'contain' ? 'object-contain' : 'object-cover'
+                    }`}
                   />
                   <canvas
                     ref={overlayCanvasRef}
@@ -1788,9 +2082,9 @@ export function CardScannerModal({
                   />
 
                   {/* Top Live Coaching Pill */}
-                  <div className="pointer-events-none absolute inset-x-0 top-3 flex justify-center px-3">
+                  <div className="pointer-events-none absolute inset-x-0 top-2.5 flex justify-center px-14 md:px-3 xl:top-3.5 short:top-2">
                     <span
-                      className={`rounded-full border px-3 py-1 text-xs font-semibold shadow-lg backdrop-blur ${
+                      className={`max-w-full truncate rounded-full border px-3 py-1 text-xs font-semibold shadow-lg backdrop-blur xl:px-3.5 xl:py-1.5 xl:text-sm ${
                         coaching.tone === 'emerald'
                           ? 'border-emerald-400/60 bg-emerald-950/85 text-emerald-200'
                           : coaching.tone === 'amber'
@@ -1804,14 +2098,48 @@ export function CardScannerModal({
                     </span>
                   </div>
 
+                  {/* Mobile Floating Camera Lens & Flashlight Controls */}
+                  {(camera.torchSupported || camera.devices.length >= 2) && (
+                    <div className="absolute right-2.5 top-2.5 flex flex-col gap-2 md:hidden">
+                      {camera.torchSupported && (
+                        <button
+                          type="button"
+                          onClick={() => void camera.toggleTorch()}
+                          aria-label={camera.torchEnabled ? 'Turn off flashlight' : 'Turn on flashlight'}
+                          className={`flex h-10 w-10 items-center justify-center rounded-full border shadow-lg backdrop-blur transition ${
+                            camera.torchEnabled
+                              ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                              : 'border-slate-700/80 bg-slate-950/75 text-slate-200'
+                          }`}
+                        >
+                          {camera.torchEnabled ? (
+                            <Flashlight className="h-4 w-4" />
+                          ) : (
+                            <FlashlightOff className="h-4 w-4" />
+                          )}
+                        </button>
+                      )}
+                      {camera.devices.length >= 2 && (
+                        <button
+                          type="button"
+                          onClick={() => void camera.switchCamera()}
+                          aria-label="Switch camera lens"
+                          className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-700/80 bg-slate-950/75 text-slate-200 shadow-lg backdrop-blur transition hover:border-slate-500"
+                        >
+                          <SwitchCamera className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+
                   {/* Bottom Viewfinder Controls */}
-                  <div className="absolute inset-x-0 bottom-3 flex items-center justify-center gap-2 px-3">
+                  <div className="absolute inset-x-0 bottom-3 flex items-center justify-center gap-2 px-3 xl:bottom-3.5 short:bottom-2">
                     {captureMode === 'single' && !session.activeResult && (
                       <button
                         type="button"
                         disabled={!session.isWorkerReady}
                         onClick={handleSingleShotCapture}
-                        className="inline-flex items-center gap-2 rounded-full bg-amber-500 px-4 py-2 text-xs font-bold text-slate-950 shadow-lg transition hover:bg-amber-400 disabled:opacity-50"
+                        className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-amber-500 px-5 py-2 text-xs font-bold text-slate-950 shadow-lg transition hover:bg-amber-400 disabled:opacity-50 md:min-h-0 md:px-4"
                       >
                         <Camera className="h-4 w-4" />
                         Capture Card
@@ -1825,7 +2153,7 @@ export function CardScannerModal({
                         onClick={() => {
                           session.rearmRapidScan();
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/50 bg-slate-950/90 px-4 py-1.5 text-xs font-semibold text-emerald-200 shadow-lg hover:border-emerald-300 hover:bg-emerald-950/80"
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-emerald-400/50 bg-slate-950/90 px-4 py-1.5 text-xs font-semibold text-emerald-200 shadow-lg hover:border-emerald-300 hover:bg-emerald-950/80 md:min-h-0"
                       >
                         <Plus className="h-3.5 w-3.5 text-emerald-300" />
                         Scan Same Card Again
@@ -1839,7 +2167,7 @@ export function CardScannerModal({
                           setShowAllPrintings(false);
                           session.resetScan();
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-950/90 px-4 py-1.5 text-xs font-semibold text-slate-100 shadow-lg hover:border-amber-400"
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-slate-700 bg-slate-950/90 px-4 py-1.5 text-xs font-semibold text-slate-100 shadow-lg hover:border-amber-400 md:min-h-0"
                       >
                         <RefreshCw className="h-3.5 w-3.5 text-amber-400" />
                         Scan Another Card
@@ -1869,42 +2197,113 @@ export function CardScannerModal({
             </div>
           </div>
 
-          {/* Right Column: Matched Card Result & Live Printing Pricing Sheet */}
-          <ScannerResultPanel
-            result={session.activeResult}
-            selectedPrinting={session.selectedPrinting}
-            selectedFinish={session.selectedFinish}
-            isHydratingLivePrice={session.isHydratingLivePrice}
-            resolvedCard={resolvedCard}
-            compatibility={compatibility}
-            allPrintings={session.allPrintings}
-            isLoadingAllPrintings={session.isLoadingAllPrintings}
-            allPrintingsError={session.allPrintingsError}
-            showAllPrintings={showAllPrintings}
-            activeDeckName={activeDeck.name}
-            targetCollectionName={activeTargetCol?.name}
-            onSelectFinish={session.setSelectedFinish}
-            onSelectCandidate={(cand) => {
-              setShowAllPrintings(false);
-              session.selectCandidatePrinting(cand);
-            }}
-            onSelectFullPrinting={(printing) => {
-              setShowAllPrintings(false);
-              session.selectFullPrinting(printing);
-            }}
-            onToggleAllPrintings={handleToggleAllPrintings}
-            onAddToDeck={handleAddCurrentToDeck}
-            onSaveToSessionAndNext={() => void handleSaveAndNext()}
-            onInspectCard={
-              onInspectCard && resolvedCard
-                ? () => onInspectCard(resolvedCard)
-                : undefined
-            }
-            onScanNext={() => {
-              setShowAllPrintings(false);
-              session.resetScan();
-            }}
-          />
+          {/* Mobile Compact Docked Result Bar (Rapid live mode default) */}
+          {session.activeResult && session.selectedPrinting && !isMobileResultExpanded && (
+            <ScannerMobileCompactResultBar
+              result={session.activeResult}
+              selectedPrinting={session.selectedPrinting}
+              selectedFinish={session.selectedFinish}
+              compatibility={compatibility}
+              onExpand={() => {
+                setTrayExpanded(false);
+                setMobileResultSheetMode('expanded');
+              }}
+              onAddToDeck={handleAddCurrentToDeck}
+              onDismiss={() => {
+                setShowAllPrintings(false);
+                session.resetScan();
+              }}
+            />
+          )}
+
+          {/* Mobile Backdrop Scrim behind Expanded Result Sheet */}
+          {isMobileResultExpanded && isCameraActive && (
+            <div
+              aria-hidden="true"
+              onClick={() => setMobileResultSheetMode('compact')}
+              className="absolute inset-0 z-10 bg-slate-950/60 backdrop-blur-[1px] md:hidden"
+            />
+          )}
+
+          {/* Right Column (Desktop Side Panel + Mobile Expandable Bottom Sheet) */}
+          <div
+            data-testid="scanner-result-container"
+            className={`@container min-h-0 flex-col md:static md:z-auto md:flex md:h-full md:max-h-none md:rounded-none md:border-0 md:bg-transparent md:shadow-none ${
+              isMobileResultExpanded
+                ? isCameraActive
+                  ? 'absolute inset-x-0 bottom-0 z-20 flex max-h-[86%] overflow-hidden rounded-t-2xl border-t border-slate-700 bg-slate-950 shadow-2xl'
+                  : 'absolute inset-0 z-20 flex overflow-hidden bg-slate-950'
+                : 'hidden md:flex'
+            }`}
+          >
+            {/* Mobile Sheet Header Bar (Collapse back to camera or return to upload) */}
+            {isMobileResultExpanded && (
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/95 px-3 py-2 md:hidden">
+                <div className="flex items-center gap-2">
+                  <div className="h-1 w-7 rounded-full bg-slate-700" aria-hidden="true" />
+                  <span className="text-xs font-bold text-slate-200">Scan Result</span>
+                </div>
+                {isCameraActive ? (
+                  <button
+                    type="button"
+                    onClick={() => setMobileResultSheetMode('compact')}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:border-amber-400/50"
+                  >
+                    <ChevronDown className="h-3.5 w-3.5 text-amber-400" />
+                    Camera
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAllPrintings(false);
+                      session.resetScan();
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:border-amber-400/50"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5 text-amber-400" />
+                    Scan Another
+                  </button>
+                )}
+              </div>
+            )}
+
+            <ScannerResultPanel
+              result={session.activeResult}
+              selectedPrinting={session.selectedPrinting}
+              selectedFinish={session.selectedFinish}
+              isHydratingLivePrice={session.isHydratingLivePrice}
+              resolvedCard={resolvedCard}
+              compatibility={compatibility}
+              allPrintings={session.allPrintings}
+              isLoadingAllPrintings={session.isLoadingAllPrintings}
+              allPrintingsError={session.allPrintingsError}
+              showAllPrintings={showAllPrintings}
+              activeDeckName={activeDeck.name}
+              targetCollectionName={activeTargetCol?.name}
+              onSelectFinish={session.setSelectedFinish}
+              onSelectCandidate={(cand) => {
+                setShowAllPrintings(false);
+                session.selectCandidatePrinting(cand);
+              }}
+              onSelectFullPrinting={(printing) => {
+                setShowAllPrintings(false);
+                session.selectFullPrinting(printing);
+              }}
+              onToggleAllPrintings={handleToggleAllPrintings}
+              onAddToDeck={handleAddCurrentToDeck}
+              onSaveToSessionAndNext={() => void handleSaveAndNext()}
+              onInspectCard={
+                onInspectCard && resolvedCard
+                  ? () => onInspectCard(resolvedCard)
+                  : undefined
+              }
+              onScanNext={() => {
+                setShowAllPrintings(false);
+                session.resetScan();
+              }}
+            />
+          </div>
         </div>
 
         {/* Collapsible Rapid-Fire Session Tray */}
@@ -1913,7 +2312,13 @@ export function CardScannerModal({
           expanded={trayExpanded}
           copiedFeedback={copiedText}
           isBulkAdding={isBulkAdding}
-          onToggleExpanded={() => setTrayExpanded((e) => !e)}
+          onToggleExpanded={() =>
+            setTrayExpanded((prev) => {
+              const next = !prev;
+              if (next) setMobileResultSheetMode('compact');
+              return next;
+            })
+          }
           onUpdateQuantity={(id, nextQty) => void session.updateHistoryQuantity(id, nextQty)}
           onAddAllLegalToDeck={() => void handleAddAllLegalToDeck()}
           onCopyText={() => void handleCopySessionText()}

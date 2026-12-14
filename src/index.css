@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+@custom-variant short (@media (max-height: 720px));
+@custom-variant compact-h (@media (max-height: 500px));
+@custom-variant tall (@media (min-height: 920px));
+
 @layer base {
   html {
     color-scheme: dark;
