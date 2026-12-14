@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { MtgCardDatabase } from '../db/cardDb.js';
 import {
   clearCloudCardListsForOwner,
@@ -44,24 +44,23 @@ function makeSampleCard(
 }
 
 describe('cardListDb Binder/Wishlist/Trade/Package IndexedDB Persistence', () => {
-  const createdDbs: MtgCardDatabase[] = [];
+  let sharedDb: MtgCardDatabase;
 
-  function createTestDb(suffix: string): MtgCardDatabase {
-    const db = new MtgCardDatabase(`mtg-cardlist-test-${suffix}-${Math.random().toString(36).slice(2)}`);
-    createdDbs.push(db);
-    return db;
-  }
+  beforeAll(() => {
+    sharedDb = new MtgCardDatabase(`mtg-cardlist-shared-${Math.random().toString(36).slice(2)}`);
+  });
 
-  afterEach(async () => {
-    while (createdDbs.length > 0) {
-      const db = createdDbs.pop()!;
-      db.close();
-      await db.delete();
-    }
+  beforeEach(async () => {
+    await sharedDb.cardlists.clear();
+  });
+
+  afterAll(async () => {
+    sharedDb.close();
+    await sharedDb.delete();
   });
 
   it('creates, saves, retrieves, filters, and sorts card lists across types', async () => {
-    const db = createTestDb('crud');
+    const db = sharedDb;
 
     const binder = await createCardList(
       {
@@ -127,10 +126,25 @@ describe('cardListDb Binder/Wishlist/Trade/Package IndexedDB Persistence', () =>
 
     const pkgOnly = await listCardLists(db, { listType: 'synergy-package' });
     expect(pkgOnly.map((l) => l.id)).toEqual(['list-pkg']);
+
+    // Blank name defaults to DEFAULT_LIST_NAMES, auto-generates ID, and preserves foil-only entries
+    const autoDefault = await createCardList(
+      {
+        name: '   ',
+        listType: 'trade',
+        entries: {
+          'foil-only': { quantity: 0, foilQuantity: 2 },
+        },
+      },
+      db,
+    );
+    expect(autoDefault.id).toBeTruthy();
+    expect(autoDefault.name).toBe('Trade Binder');
+    expect(autoDefault.entries['foil-only']).toEqual({ quantity: 0, foilQuantity: 2 });
   });
 
   it('supports soft-delete tombstones, permanent delete, and owner-scoped cloud clearing', async () => {
-    const db = createTestDb('tombstones-owner');
+    const db = sharedDb;
 
     await createCardList(
       { id: 'local-list', name: 'Local Binder', listType: 'collection', ownerUid: null },
@@ -181,6 +195,12 @@ describe('cardListDb Binder/Wishlist/Trade/Package IndexedDB Persistence', () =>
     expect(withDeleted.some((l) => l.id === 'alice-trade')).toBe(true);
     expect(withDeleted).toHaveLength(4);
 
+    // activeUid filtering returns only active user's lists + guest (ownerUid: null) lists
+    const aliceVisible = await listCardLists(db, { activeUid: 'uid-alice' });
+    expect(aliceVisible.map((l) => l.id).sort()).toEqual(['alice-wish', 'local-list']);
+    expect(await softDeleteCardList('does-not-exist', db)).toBeNull();
+    expect(await clearCloudCardListsForOwner('', db)).toBe(0);
+
     // Clear all cloud lists for uid-alice (including tombstoned ones)
     const clearedCount = await clearCloudCardListsForOwner('uid-alice', db);
     expect(clearedCount).toBe(2);
@@ -195,7 +215,7 @@ describe('cardListDb Binder/Wishlist/Trade/Package IndexedDB Persistence', () =>
   });
 
   it('exports and imports card list text cleanly including foils, trade counts, notes, and DFC names', async () => {
-    const db = createTestDb('import-export');
+    const db = sharedDb;
     const solRing = makeSampleCard('id-sol', 'Sol Ring', 'ora-sol');
     const signet = makeSampleCard('id-signet', 'Arcane Signet', 'ora-signet');
     const balaGed = makeSampleCard(
@@ -253,6 +273,43 @@ describe('cardListDb Binder/Wishlist/Trade/Package IndexedDB Persistence', () =>
       forTradeQuantity: 2,
       note: 'Near Mint',
     });
+
+    // Edge cases: trailing Moxfield/Archidekt annotations, comments, distinct-note concat, DFC front-face fallback, deduped missingNames
+    const edgeImport = importCardListEntries(
+      [
+        '// Type: invalid-type',
+        '# ignored comment',
+        'Wishlist:',
+        '1 Sol Ring (CMM) 410 #Ramp // note: First note',
+        '1 Sol Ring [WOT] 25 ^Tag // note: Second note',
+        '1 Bala Ged Recovery',
+        '1 Ghost Card',
+        '1 Ghost Card',
+      ].join('\n'),
+      {
+        'sol ring': solRing,
+        'bala ged recovery': balaGed,
+      },
+    );
+    expect(edgeImport.listType).toBeUndefined();
+    expect(edgeImport.entries[solRing.id]).toEqual({
+      quantity: 2,
+      note: 'First note; Second note',
+    });
+    expect(edgeImport.entries[balaGed.id]?.quantity).toBe(1);
+    expect(edgeImport.missingNames).toEqual(['Ghost Card']);
+
+    // Multiline note flattening and foil-only count in export
+    const multilineExport = exportCardListToText(
+      {
+        ...list,
+        entries: {
+          [solRing.id]: { quantity: 0, foilQuantity: 2, note: 'Line 1\nLine 2' },
+        },
+      },
+      { [solRing.id]: solRing },
+    );
+    expect(multilineExport).toContain('2 Sol Ring *F* // note: Line 1 Line 2');
   });
 
   it('converts card list entries between local card IDs and canonical oracleIds', () => {

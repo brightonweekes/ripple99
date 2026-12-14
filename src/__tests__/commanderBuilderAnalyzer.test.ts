@@ -187,5 +187,85 @@ describe('CardSearchEngine collection filtering & Commanders I Can Build analyze
     expect(discoverRes.candidates[0]?.isOwnedCommander).toBe(false);
     expect(discoverRes.candidates[0]?.ownedSynergyCount).toBeGreaterThanOrEqual(3);
     expect(discoverRes.candidates[0]?.ownedRoleCounts.removal).toBe(1);
+    expect(discoverRes.candidates[0]?.ownedRoleCounts.lands).toBe(0);
+    expect(ownedRes.candidates[0]?.ownedRoleCounts.lands).toBe(1);
+  });
+
+  it('handles empty owned pool, colorIdentity, maxCommanderPriceUsd, limit clamping, and synergy cutoffs', () => {
+    const colorlessCmd = makeCard({
+      id: 'cmd-kozilek',
+      oracleId: 'ora-kozilek',
+      name: 'Kozilek, the Great Distortion',
+      typeLine: 'Legendary Creature — Eldrazi',
+      colorIdentity: [],
+      isCommanderEligible: true,
+      themes: ['artifacts'],
+      priceUsd: null,
+      edhrecRank: null,
+    });
+    const extendedCards = [...cards, colorlessCmd];
+    const engine = new CardSearchEngine(extendedCards);
+
+    // Empty owned pool returns empty candidates cleanly
+    engine.setCollectionIndex({}, []);
+    expect(
+      engine.analyzeBuildCommanders({ collectionIds: [ALL_OWNED_COLLECTION_ID], mode: 'owned-commanders' }),
+    ).toMatchObject({ candidates: [], ownedPoolSize: 0 });
+
+    // Own Korvold, Teysa, Kozilek + Sol Ring + Blood Artist (below discover-unowned >= 3 synergy threshold)
+    engine.setCollectionIndex(
+      {
+        'col-a': ['ora-korvold', 'ora-kozilek', 'ora-sol'],
+        'col-b': ['ora-teysa', 'ora-blood'],
+      },
+      ['ora-korvold', 'ora-kozilek', 'ora-sol', 'ora-teysa', 'ora-blood'],
+    );
+
+    // Multi-collection union & empty collectionIds defaulting to ALL_OWNED
+    const defaultIdsRes = engine.analyzeBuildCommanders({ collectionIds: [], mode: 'owned-commanders' });
+    expect(defaultIdsRes.ownedPoolSize).toBe(5);
+    expect(defaultIdsRes.candidates.length).toBeGreaterThanOrEqual(2);
+
+    // discover-unowned excludes unowned commanders when owned synergy count < 3
+    engine.setCollectionIndex(
+      {
+        'col-a': ['ora-korvold', 'ora-kozilek', 'ora-sol'],
+        'col-b': ['ora-blood'],
+      },
+      ['ora-korvold', 'ora-kozilek', 'ora-sol', 'ora-blood'],
+    );
+    const lowSynergyDiscover = engine.analyzeBuildCommanders({
+      collectionIds: ['col-a', 'col-b'],
+      mode: 'discover-unowned',
+    });
+    expect(lowSynergyDiscover.candidates.some((c) => c.commander.id === 'cmd-teysa')).toBe(false);
+
+    // maxCommanderPriceUsd excludes both expensive ($9.50) and null-priced commanders
+    engine.setCollectionIndex(
+      { 'col-all': ['ora-korvold', 'ora-teysa', 'ora-kozilek', 'ora-sol', 'ora-blood'] },
+      ['ora-korvold', 'ora-teysa', 'ora-kozilek', 'ora-sol', 'ora-blood'],
+    );
+    const budgetOwned = engine.analyzeBuildCommanders({
+      collectionIds: [ALL_OWNED_COLLECTION_ID],
+      mode: 'owned-commanders',
+      maxCommanderPriceUsd: 5.0,
+    });
+    expect(budgetOwned.candidates.map((c) => c.commander.id)).toEqual(['cmd-teysa']);
+
+    // Colorless colorIdentity filter restricts to colorless commanders only
+    const colorlessOnly = engine.analyzeBuildCommanders({
+      collectionIds: [ALL_OWNED_COLLECTION_ID],
+      mode: 'owned-commanders',
+      colorIdentity: [],
+    });
+    expect(colorlessOnly.candidates.map((c) => c.commander.id)).toEqual(['cmd-kozilek']);
+
+    // limit clamping: limit <= 0 clamps to 1
+    const clamped = engine.analyzeBuildCommanders({
+      collectionIds: [ALL_OWNED_COLLECTION_ID],
+      mode: 'owned-commanders',
+      limit: 0,
+    });
+    expect(clamped.candidates).toHaveLength(1);
   });
 });

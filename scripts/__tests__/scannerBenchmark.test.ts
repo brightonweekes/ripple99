@@ -49,27 +49,34 @@ afterEach(async () => {
 });
 
 function makeDistinctSyntheticCard(seed: number): RgbaImageData {
-  const width = CANONICAL_WARP_WIDTH;
-  const height = CANONICAL_WARP_HEIGHT;
+  // 5:7 aspect ratio at 150x210 (keeps worker warp + descriptor fidelity while 5.7x fewer pixels than 360x504)
+  const width = Math.round((CANONICAL_WARP_WIDTH * 5) / 12);
+  const height = Math.round((CANONICAL_WARP_HEIGHT * 5) / 12);
   const data = new Uint8ClampedArray(width * height * 4);
   const cx = Math.floor(width * (0.25 + ((seed * 23) % 50) / 100));
   const cy = Math.floor(height * (0.22 + ((seed * 37) % 32) / 100));
   const r0 = 50 + ((seed * 67) % 160);
   const g0 = 50 + ((seed * 113) % 160);
   const b0 = 50 + ((seed * 149) % 160);
+  const borderPad = Math.max(4, Math.round(width * 0.04));
+  const artXPad = Math.round(width * 0.07);
+  const artYMin = Math.round(height * 0.11);
+  const artYMax = Math.floor(height * 0.56);
+  const wx = 0.09 + (seed % 4) * 0.045;
+  const wy = 0.09 + ((seed >> 1) % 4) * 0.045;
 
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const idx = (y * width + x) * 4;
-      const border = x < 14 || x >= width - 14 || y < 14 || y >= height - 14;
+      const border = x < borderPad || x >= width - borderPad || y < borderPad || y >= height - borderPad;
       if (border) {
         data[idx] = 16;
         data[idx + 1] = 16;
         data[idx + 2] = 18;
-      } else if (x >= 26 && x <= width - 26 && y >= 56 && y <= Math.floor(height * 0.56)) {
+      } else if (x >= artXPad && x <= width - artXPad && y >= artYMin && y <= artYMax) {
         const d = Math.hypot(x - cx, y - cy);
-        const w = Math.sin(x * (0.04 + (seed % 4) * 0.02)) * Math.cos(y * (0.04 + ((seed >> 1) % 4) * 0.02));
-        const ring = Math.sin(d * 0.08 + seed);
+        const w = Math.sin(x * wx) * Math.cos(y * wy);
+        const ring = Math.sin(d * 0.18 + seed);
         data[idx] = Math.max(0, Math.min(255, Math.round(r0 + w * 60 + ring * 35)));
         data[idx + 1] = Math.max(0, Math.min(255, Math.round(g0 - w * 50 + ring * 45)));
         data[idx + 2] = Math.max(0, Math.min(255, Math.round(b0 + ring * 60)));
@@ -228,15 +235,31 @@ describe('Phase 6: Physical Card Accuracy Benchmark Harness & Tuning Loop', () =
     expect(() => parseBenchmarkManifestCsv('wrong_col,foo\na,b', '/tmp')).toThrow(
       /Benchmark CSV header must include/,
     );
+
+    // Edge cases: comment-only/empty CSV, CRLF, escaped quotes "", default conditionTag, skipped blank rows, absolute paths
+    expect(parseBenchmarkManifestCsv('# comment only\r\n\r\n', '/tmp')).toEqual([]);
+    const absPath = path.resolve('/tmp/abs-card.jpg');
+    const edgeSpecs = parseBenchmarkManifestCsv(
+      `photo_path,expected_name,expected_set,expected_collector_number,cropped\r\n${absPath},"Card ""Quoted"", Name",cmm,12,yes\r\n,Missing Path,cmm,13,true\r\n`,
+      '/tmp/base',
+    );
+    expect(edgeSpecs).toHaveLength(1);
+    expect(edgeSpecs[0]!.expectedName).toBe('Card "Quoted", Name');
+    expect(edgeSpecs[0]!.resolvedPath).toBe(absPath);
+    expect(edgeSpecs[0]!.conditionTag).toBe('untagged');
+    expect(edgeSpecs[0]!.cropped).toBe(true);
   });
 
   it('matches MDFC face names and normalized collector numbers accurately', () => {
     expect(cardNamesMatch('Valki, God of Lies // Tibalt, Cosmic Impostor', 'Valki, God of Lies')).toBe(true);
     expect(cardNamesMatch("Atraxa, Praetors' Voice", "atraxa, praetors' voice")).toBe(true);
+    expect(cardNamesMatch('Lim-Dûl’s Vault', "Lim-Dul's Vault")).toBe(true);
+    expect(cardNamesMatch('Sol Ring', null)).toBe(false);
     expect(cardNamesMatch('Sol Ring', 'Command Tower')).toBe(false);
 
     expect(printingMatchesExpected({ setCode: 'cmm', collectorNumber: '0328' }, 'CMM', '328')).toBe(true);
     expect(printingMatchesExpected({ setCode: 'cmm', collectorNumber: '703' }, 'cmm', '703')).toBe(true);
+    expect(printingMatchesExpected({ setCode: 'cmm', collectorNumber: '703' }, 'cmm', '')).toBe(true);
     expect(printingMatchesExpected({ setCode: 'c21', collectorNumber: '263' }, 'cmm', '263')).toBe(false);
   });
 
@@ -425,5 +448,71 @@ describe('Phase 6: Physical Card Accuracy Benchmark Harness & Tuning Loop', () =
 
     const md = formatBenchmarkReportMarkdown(scorecard);
     expect(md).toContain('NEEDS TUNING');
+
+    // Edge cases: 100% passing run -> PASS, zero in-index photos -> 0 (no NaN), glare & guide-fallback recs
+    const passCard = aggregateBenchmarkScorecard(
+      [
+        fakeEval({
+          predictedSet: 'cmm',
+          predictedCollectorNumber: '703',
+          setExactCorrect: true,
+          falseAutoLock: false,
+        }),
+      ],
+      {
+        indexVersion: 'v1',
+        embedderModelId: 'mobileclip-s0-int8',
+        onnxVisionEnabled: true,
+        onnxOcrEnabled: true,
+      },
+    );
+    expect(passCard.passes995Target).toBe(true);
+    expect(formatBenchmarkReportMarkdown(passCard)).toContain('PASS');
+
+    const emptyCard = aggregateBenchmarkScorecard([], {
+      indexVersion: 'v1',
+      embedderModelId: 'descriptor-dual-128d-v1',
+      onnxVisionEnabled: false,
+      onnxOcrEnabled: false,
+    });
+    expect(emptyCard.passes995Target).toBe(false);
+    expect(emptyCard.cardNameAccuracy).toBe(0);
+    expect(Number.isNaN(emptyCard.exactSetAccuracy)).toBe(false);
+
+    const glareAndGuideCard = aggregateBenchmarkScorecard(
+      [
+        fakeEval({
+          nameCorrect: false,
+          artCorrect: false,
+          setExactCorrect: false,
+          falseAutoLock: false,
+          quality: {
+            sharpness: 200,
+            glareRatio: 0.25,
+            meanLuminance: 140,
+            hasHeavyGlare: true,
+            isTooDark: false,
+            isBlurry: false,
+            hint: 'reduce-glare',
+          },
+          quad: {
+            topLeft: { x: 0, y: 0 },
+            topRight: { x: 100, y: 0 },
+            bottomRight: { x: 100, y: 140 },
+            bottomLeft: { x: 0, y: 140 },
+            score: 0.2,
+            isGuideFallback: true,
+          },
+        }),
+      ],
+      {
+        indexVersion: 'v1',
+        embedderModelId: 'mobileclip-s0-int8',
+        onnxVisionEnabled: true,
+        onnxOcrEnabled: true,
+      },
+    );
+    expect(glareAndGuideCard.recommendations.some((r) => r.toLowerCase().includes('glare'))).toBe(true);
+    expect(glareAndGuideCard.recommendations.some((r) => r.toLowerCase().includes('quad') || r.toLowerCase().includes('guide'))).toBe(true);
   });
 });

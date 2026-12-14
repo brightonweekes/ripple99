@@ -819,7 +819,7 @@ describe('Method A Mechanical Themes & Sub-Roles', () => {
 });
 
 describe('Pipeline throughput performance', () => {
-  it('normalizes and tags 30,000 cards in under 3,000 ms', () => {
+  it('normalizes and tags cards at >= 10,000 cards/sec (30,000 cards in < 3,000 ms)', () => {
     const sampleRaw = makeCard({
       name: 'Korvold, Fae-Cursed King',
       mana_cost: '{2}{B}{R}{G}',
@@ -832,16 +832,150 @@ describe('Pipeline throughput performance', () => {
       keywords: ['Flying'],
     });
 
+    // Warm JIT once before measuring 3,000 iterations (equivalent rate threshold to 30k / 3s)
+    normalizeCard(sampleRaw);
+    const iterations = 3_000;
     const start = performance.now();
     let count = 0;
-    for (let i = 0; i < 30_000; i++) {
+    for (let i = 0; i < iterations; i++) {
       const normalized = normalizeCard(sampleRaw);
       if (normalized) count++;
     }
     const elapsedMs = performance.now() - start;
 
-    expect(count).toBe(30_000);
-    expect(elapsedMs).toBeLessThan(3000);
+    expect(count).toBe(iterations);
+    expect(elapsedMs).toBeLessThan(300);
+  });
+});
+
+describe('Normalizer & Tagger edge cases', () => {
+  it('handles price parsing, memorabilia exclusion, vehicle/partner rules, and max-copies boundaries', () => {
+    // Negative & non-numeric prices -> null; "0.00" -> 0; usd -> usd_foil -> usd_etched fallback
+    expect(normalizeCard(makeCard({ prices: { usd: '-1.00' } }))?.priceUsd).toBeNull();
+    expect(normalizeCard(makeCard({ prices: { usd: 'abc' } }))?.priceUsd).toBeNull();
+    expect(normalizeCard(makeCard({ prices: { usd: '0.00' } }))?.priceUsd).toBe(0);
+    expect(
+      normalizeCard(makeCard({ prices: { usd: null, usd_foil: null, usd_etched: '12.34' } }))?.priceUsd,
+    ).toBe(12.34);
+
+    // Memorabilia / token set_type rejected even if commander legality is legal
+    expect(isCommanderPlayable(makeCard({ set_type: 'memorabilia' }))).toBe(false);
+    expect(isCommanderPlayable(makeCard({ set_type: 'token' }))).toBe(false);
+
+    // Legendary Vehicle with P/T (without "can be your commander" clause) is eligible; without P/T is not
+    const vehicleWithPt = makeCard({
+      name: 'Greasefang Cruiser',
+      type_line: 'Legendary Artifact — Vehicle',
+      oracle_text: 'Crew 2',
+      power: '5',
+      toughness: '5',
+    });
+    expect(normalizeCard(vehicleWithPt)?.isCommanderEligible).toBe(true);
+    const vehicleNoPt = makeCard({
+      name: 'Uncrewed Hull',
+      type_line: 'Legendary Artifact — Vehicle',
+      oracle_text: 'Crew 2',
+    });
+    expect(normalizeCard(vehicleNoPt)?.isCommanderEligible).toBe(false);
+
+    // Standalone Partner in oracle text with empty keywords, and Partner with trailing period
+    const partnerFromText = normalizeCard(
+      makeCard({
+        name: 'Text Partner',
+        type_line: 'Legendary Creature — Elf',
+        oracle_text: 'Partner\nDraw a card.',
+        keywords: [],
+      }),
+    );
+    expect(partnerFromText?.partnerType).toBe('partner');
+
+    const partnerWithPeriod = normalizeCard(
+      makeCard({
+        name: 'Pir, Imaginative Rascal',
+        type_line: 'Legendary Creature — Human',
+        oracle_text: 'Partner with Toothy, Imaginary Friend.',
+        keywords: ['Partner with'],
+      }),
+    );
+    expect(partnerWithPeriod?.partnerType).toBe('partner-with');
+    expect(partnerWithPeriod?.partnerWithName).toBe('Toothy, Imaginary Friend');
+
+    // Numeric max copies & "up to one" ignored
+    expect(checkMaxCopies('Creature — Dwarf', 'A deck can have up to 7 cards named Seven Dwarves.')).toBe(7);
+    expect(checkMaxCopies('Creature — Human', 'A deck can have up to one card named Singleton.')).toBeUndefined();
+  });
+
+  it('guards Method A tagger against short-name false positives, self-sac draw, graveyard exile, and self-cost-reduction', () => {
+    // Common short name must not replace English words in oracle text
+    const fireNormalized = normalizeCardText('Fire', 'Deal 2 damage to target creature. Fire is hot.');
+    expect(fireNormalized).not.toContain('~ is hot');
+
+    // Multi-mana land -> ramp; single-mana land -> not ramp
+    const ancientTomb = tagCard({
+      name: 'Ancient Tomb',
+      typeLine: 'Land',
+      oracleText: '{T}: Add {C}{C}. Ancient Tomb deals 2 damage to you.',
+      cmc: 0,
+      keywords: [],
+    });
+    expect(ancientTomb.roles).toContain('ramp');
+
+    const commandTower = tagCard({
+      name: 'Command Tower',
+      typeLine: 'Land',
+      oracleText: "{T}: Add one mana of any color in your commander's color identity.",
+      cmc: 0,
+      keywords: [],
+    });
+    expect(commandTower.roles).not.toContain('ramp');
+
+    // Self-sacrifice draw is not tagged as repeatable draw engine; impulse draw IS draw; transmute IS tutor
+    const selfSacDraw = tagCard({
+      name: 'Mind Stone Variant',
+      typeLine: 'Artifact',
+      oracleText: '{1}, {T}, Sacrifice Mind Stone Variant: Draw a card.',
+      cmc: 2,
+      keywords: [],
+    });
+    expect(selfSacDraw.roles).not.toContain('draw');
+
+    const impulseDraw = tagCard({
+      name: 'Outpost Siege Variant',
+      typeLine: 'Enchantment',
+      oracleText: 'At the beginning of your upkeep, exile the top card of your library until end of turn, and you may play that card.',
+      cmc: 4,
+      keywords: [],
+    });
+    expect(impulseDraw.roles).toContain('draw');
+
+    const transmuteCard = tagCard({
+      name: 'Muddle the Mixture',
+      typeLine: 'Instant',
+      oracleText: 'Counter target instant or sorcery spell.\nTransmute {1}{U}{U}',
+      cmc: 2,
+      keywords: ['Transmute'],
+    });
+    expect(transmuteCard.roles).toContain('tutor');
+
+    // Graveyard exile must not be tagged as removal
+    const gyExile = tagCard({
+      name: 'Soul-Guide Lantern',
+      typeLine: 'Artifact',
+      oracleText: 'When Soul-Guide Lantern enters, exile target card from a graveyard.',
+      cmc: 1,
+      keywords: [],
+    });
+    expect(gyExile.roles).not.toContain('removal');
+
+    // Self cost reduction must not be tagged as ramp
+    const selfDiscount = tagCard({
+      name: 'Blasphemous Act Variant',
+      typeLine: 'Sorcery',
+      oracleText: 'This spell costs {1} less to cast for each creature on the battlefield.',
+      cmc: 9,
+      keywords: [],
+    });
+    expect(selfDiscount.roles).not.toContain('ramp');
   });
 });
 
@@ -1088,6 +1222,44 @@ describe('BUG-001 paper price & artwork backfill', () => {
       expect(cachedRes.fromCache).toBe(true);
       expect(cachedRes.pricedCount).toBe(1);
       expect(cachedRes.overrides['oid-1']!.priceUsd).toBe(685.0);
+
+      // 3. Empty target set early-returns cleanly; corrupt cache is ignored gracefully in offline mode
+      const emptyTargetsRes = await resolvePaperOverrides({
+        rawCards: [makeCard({ oracle_id: 'oid-priced', games: ['paper'], prices: { usd: '1.00' } })],
+        oracleUpdatedAt: '2026-11-14T00:00:00Z',
+        cacheDir: tempCache,
+        offline: true,
+      });
+      expect(emptyTargetsRes.targetCount).toBe(0);
+      expect(emptyTargetsRes.resolvedCount).toBe(0);
+
+      writeFileSync(path.join(tempCache, 'paper-overrides.json'), '{not-json', 'utf8');
+      const warnSpy2 = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const corruptRes = await resolvePaperOverrides({
+        rawCards,
+        oracleUpdatedAt: '2026-11-14T00:00:00Z',
+        cacheDir: tempCache,
+        offline: true,
+      });
+      expect(corruptRes.resolvedCount).toBe(0);
+      warnSpy2.mockRestore();
+
+      // 4. extractPaperOverridesFromStream handles empty target set and missing image_status with usd_etched
+      expect(await extractPaperOverridesFromStream(Readable.from(''), new Set())).toEqual({});
+      const etchedOnly = makeCard({
+        oracle_id: 'oid-etched',
+        games: ['paper'],
+        digital: false,
+        image_status: 'missing',
+        prices: { usd: null, usd_foil: null, usd_etched: '9.50' },
+        image_uris: { normal: 'https://cards.scryfall.io/normal/front/placeholder.jpg' },
+      });
+      const etchedOverrides = await extractPaperOverridesFromStream(
+        Readable.from(`${JSON.stringify(etchedOnly)}\n`),
+        new Set(['oid-etched']),
+      );
+      expect(etchedOverrides['oid-etched']?.priceUsd).toBe(9.5);
+      expect(etchedOverrides['oid-etched']?.imageNormal).toBeUndefined();
     } finally {
       rmSync(tempCache, { recursive: true, force: true });
     }

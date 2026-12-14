@@ -649,6 +649,65 @@ describe('?deck= Firestore REST parsing & unfurling', () => {
     const badHtml = await (await onRequestGet(badId.context)).text();
     expect(fetchSpy).toHaveBeenCalledTimes(3);
     expect(badHtml).toContain('Ripple99 — Shared Commander Deck');
+
+    // Missing FIREBASE_PROJECT_ID skips Firestore fetch completely and includes Vary: User-Agent
+    const noProject = createContext('https://ripple99.pages.dev/?deck=cloud_123', {
+      userAgent: 'Discordbot/2.0',
+      env: {},
+    });
+    const noProjRes = await onRequestGet(noProject.context);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(noProjRes.headers.get('vary')).toBe('User-Agent');
+
+    // parseShareQuery precedence (?deck= beats ?d=), oversized/corrupted ?d=, and Firestore edge payloads
+    expect(parseShareQuery('https://ripple99.pages.dev/?deck=abc_1&d=xyz')).toEqual({
+      kind: 'deck',
+      deckId: 'abc_1',
+      isValidId: true,
+    });
+    const corruptedUrlCtx = createContext('https://ripple99.pages.dev/?d=!!!corrupted!!!', {
+      userAgent: 'Discordbot/2.0',
+    });
+    expect(await (await onRequestGet(corruptedUrlCtx.context)).text()).toContain(
+      'Ripple99 — Shared Commander Deck',
+    );
+    const oversizedUrlCtx = createContext(`https://ripple99.pages.dev/?d=${'a'.repeat(66_000)}`, {
+      userAgent: 'Discordbot/2.0',
+    });
+    expect(await (await onRequestGet(oversizedUrlCtx.context)).text()).toContain(
+      'Ripple99 — Shared Commander Deck',
+    );
+
+    // Firestore error key, deletedAt timestampValue, capped commanders (>2), and invalid colorIdentity filtering
+    expect(parseFirestoreDeckRestDoc({ error: { code: 404 } })).toBeNull();
+    expect(
+      parseFirestoreDeckRestDoc({
+        fields: {
+          name: { stringValue: 'Deleted Deck' },
+          visibility: { stringValue: 'public' },
+          deletedAt: { timestampValue: '2026-11-15T00:00:00Z' },
+        },
+      }),
+    ).toBeNull();
+    const cappedDoc = parseFirestoreDeckRestDoc({
+      name: 'projects/p/databases/(default)/documents/decks/d_cap',
+      fields: {
+        name: { stringValue: 'Capped' },
+        visibility: { stringValue: 'public' },
+        commanderOracleIds: {
+          arrayValue: {
+            values: [{ stringValue: 'o1' }, { stringValue: 'o2' }, { stringValue: 'o3' }],
+          },
+        },
+        colorIdentity: {
+          arrayValue: {
+            values: [{ stringValue: 'G' }, { stringValue: 'G' }, { stringValue: 'INVALID' }],
+          },
+        },
+      },
+    });
+    expect(cappedDoc?.commanderOracleIds).toEqual(['o1', 'o2']);
+    expect(cappedDoc?.colorIdentity).toEqual(['G']);
   });
 });
 
@@ -675,6 +734,17 @@ describe('HTML & attribute XSS escaping', () => {
     expect(maliciousHtml).toContain('&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt;');
     expect(maliciousHtml).toContain('&quot; onmouseover=&quot;');
     expect(maliciousHtml).toContain('Ripple99&#39;&quot;&gt;&lt;script&gt;');
+
+    // Blank metadata and unsafe meta.url fall back to safe defaults
+    const fallbackHtml = buildDeckOgHtml({
+      title: '   ',
+      description: '  ',
+      url: 'javascript:alert(1)',
+      siteName: '',
+    });
+    expect(fallbackHtml).not.toContain('javascript:');
+    expect(fallbackHtml).toContain('https://ripple99.pages.dev/');
+    expect(fallbackHtml).toContain('Ripple99');
   });
 
   it('escapes malicious deck names in ?d= responses end-to-end', async () => {

@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getPendingHandleStorageKey } from '../cloud/firebaseProvider.js';
 import {
   ACTIVE_DECK_STORAGE_KEY,
@@ -29,7 +29,6 @@ import {
   setSyncMeta,
   softDeleteSavedDeckRecord,
 } from '../db/deckDb.js';
-import { CardSearchEngine } from '../search/searchEngine.js';
 import type { CompactCard, ManaColor } from '../types/card.js';
 import type {
   CardListRecord,
@@ -273,13 +272,24 @@ class InMemoryCloudProvider implements CloudProvider {
 }
 
 describe('CloudSyncEngine & Offline-First Cross-Device Sync', () => {
-  const createdDbs: MtgCardDatabase[] = [];
+  const dbPool: MtgCardDatabase[] = [];
+  let dbCursor = 0;
 
-  function createTestDb(suffix: string): MtgCardDatabase {
-    const db = new MtgCardDatabase(
-      `mtg-sync-test-${suffix}-${Math.random().toString(36).slice(2)}`,
-    );
-    createdDbs.push(db);
+  beforeAll(() => {
+    const suffix = Math.random().toString(36).slice(2);
+    for (let i = 0; i < 3; i += 1) {
+      dbPool.push(new MtgCardDatabase(`mtg-sync-pool-${i}-${suffix}`));
+    }
+  });
+
+  function createTestDb(_suffix: string): MtgCardDatabase {
+    const db = dbPool[dbCursor];
+    dbCursor += 1;
+    if (!db) {
+      const extra = new MtgCardDatabase(`mtg-sync-extra-${dbCursor}-${Math.random().toString(36).slice(2)}`);
+      dbPool.push(extra);
+      return extra;
+    }
     return db;
   }
 
@@ -292,21 +302,48 @@ describe('CloudSyncEngine & Offline-First Cross-Device Sync', () => {
       cardMap: Record<string, CompactCard>,
     ) => string[],
   ): CloudSyncEngine {
-    const search = new CardSearchEngine(cards);
+    const byId = new Map<string, CompactCard>();
+    const byOracle = new Map<string, CompactCard>();
+    for (const c of cards) {
+      byId.set(c.id, c);
+      if (!byOracle.has(c.oracleId)) byOracle.set(c.oracleId, c);
+    }
     return new CloudSyncEngine({
       provider,
       db,
-      resolveCardsByIds: async (ids) => search.getCardsByIdMap(ids),
+      resolveCardsByIds: async (ids) => {
+        const out: Record<string, CompactCard> = {};
+        for (const id of ids) {
+          const hit = byId.get(id) ?? byOracle.get(id);
+          if (hit) out[id] = hit;
+        }
+        return out;
+      },
       getSynergyThemes,
     });
   }
 
-  afterEach(async () => {
-    while (createdDbs.length > 0) {
-      const db = createdDbs.pop()!;
-      db.close();
-      await db.delete();
-    }
+  beforeEach(async () => {
+    dbCursor = 0;
+    await Promise.all(
+      dbPool.flatMap((db) => [
+        db.decks.clear(),
+        db.cardlists.clear(),
+        db.collections.clear(),
+        db.collectionItems.clear(),
+        db.collectionChunkState.clear(),
+        db.syncMeta.clear(),
+      ]),
+    );
+  });
+
+  afterAll(async () => {
+    await Promise.all(
+      dbPool.map((db) => {
+        db.close();
+        return db.delete();
+      }),
+    );
   });
 
   const marwynV1 = makeCard('marwyn-cmr', 'Marwyn, the Nurturer', 'ora-marwyn', {
@@ -1473,7 +1510,7 @@ describe('CloudSyncEngine & Offline-First Cross-Device Sync', () => {
     const provider = new InMemoryCloudProvider();
 
     let failNextResolveCards = false;
-    const search = new CardSearchEngine([marwynV1, solRingV1]);
+    const localCards = [marwynV1, solRingV1];
     const engine = new CloudSyncEngine({
       provider,
       db,
@@ -1482,7 +1519,12 @@ describe('CloudSyncEngine & Offline-First Cross-Device Sync', () => {
           failNextResolveCards = false;
           throw new Error('Catalog worker crashed');
         }
-        return search.getCardsByIdMap(ids);
+        const out: Record<string, CompactCard> = {};
+        for (const id of ids) {
+          const hit = localCards.find((c) => c.id === id || c.oracleId === id);
+          if (hit) out[id] = hit;
+        }
+        return out;
       },
     });
 
@@ -1613,5 +1655,44 @@ describe('CloudSyncEngine & Offline-First Cross-Device Sync', () => {
     }
     expect((await getSavedDeckRecord('recovery-deck', db))?.syncStatus).toBe('synced');
     expect((await getSavedDeckRecord('recovery-deck', db))?.revision).toBe(1);
+  });
+
+  it('preserves pending local edits at the same revision on pull and handles empty uid guards', async () => {
+    const db = createTestDb('same-rev');
+    const provider = new InMemoryCloudProvider();
+    const engine = createEngine(provider, db, [marwynV1, solRingV1]);
+
+    await db.decks.put({
+      id: 'same-rev-deck',
+      name: 'Original Synced',
+      commanderIds: [marwynV1.id],
+      mainboard: { [solRingV1.id]: 1 },
+      sideboard: {},
+      ownerUid: 'uid-alice',
+      syncStatus: 'pending',
+      revision: 0,
+      deletedAt: null,
+      createdAt: '2026-11-14T10:00:00.000Z',
+      updatedAt: '2026-11-14T10:00:00.000Z',
+    });
+    await engine.syncAll('uid-alice', 'alice');
+    const synced = (await getSavedDeckRecord('same-rev-deck', db))!;
+    expect(synced.revision).toBe(1);
+
+    await db.decks.put({
+      ...synced,
+      name: 'Offline Local Edit',
+      syncStatus: 'pending',
+      updatedAt: '2026-11-14T12:00:00.000Z',
+    });
+    const pullRes = await engine.pullUpdates('uid-alice');
+    expect(pullRes.conflicts).toEqual([]);
+    expect((await getSavedDeckRecord('same-rev-deck', db))?.name).toBe('Offline Local Edit');
+
+    expect(await mergeGuestRecordsForUser('', '', db)).toEqual({
+      mergedDeckCount: 0,
+      mergedCardListCount: 0,
+    });
+    await expect(cleanupOnSignOut('', true, db)).resolves.toBeUndefined();
   });
 });

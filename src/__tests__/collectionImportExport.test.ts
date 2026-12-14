@@ -212,4 +212,111 @@ describe('collectionImportExport CSV & Text parsing/export', () => {
     expect(textOut).toContain('// Name: Staples');
     expect(textOut).toContain('2 Sol Ring (CMM) 410 *F* // note: NM');
   });
+
+  it('handles RFC 4180 CSV edge cases, plain-text commas, offline fallback, DFC front-face matching, and CSV/text escaping', async () => {
+    // Quoted commas, escaped quotes "", UTF-8 BOM, CRLF, Archidekt CSV, and invalid non-UUID Scryfall ID ignored
+    const archidektCsv = [
+      '\uFEFFQuantity,Name,Edition Code,Collector Number,Finish,Scryfall ID',
+      '2,"Korvold, ""Fae-Cursed"" King",ELD,329,foil,not-a-uuid',
+      '',
+    ].join('\r\n');
+    const parsedArch = parseCollectionImport(archidektCsv);
+    expect(parsedArch.format).toBe('csv');
+    expect(parsedArch.rows).toHaveLength(1);
+    expect(parsedArch.rows[0]).toMatchObject({
+      name: 'Korvold, "Fae-Cursed" King',
+      quantity: 2,
+      setCode: 'eld',
+      collectorNumber: '329',
+      finish: 'foil',
+    });
+    expect(parsedArch.rows[0]?.scryfallId).toBeUndefined();
+
+    // Plain text whose first line contains a comma falls back cleanly from CSV detection to text parser
+    const plainComma = [
+      '1 Korvold, Fae-Cursed King (foil) #Commander',
+      '2 Sol Ring (etched) ^Ramp',
+      '# comment line',
+    ].join('\n');
+    const parsedPlain = parseCollectionImport(plainComma);
+    expect(parsedPlain.format).toBe('text');
+    expect(parsedPlain.rows).toHaveLength(2);
+    expect(parsedPlain.rows[0]).toMatchObject({ name: 'Korvold, Fae-Cursed King', finish: 'foil' });
+    expect(parsedPlain.rows[1]).toMatchObject({ name: 'Sol Ring', finish: 'etched' });
+    expect(parseCollectionImport('   ').rows).toEqual([]);
+
+    // resolveOnlinePrintings: false skips fetch; Scryfall HTTP failure falls back to catalog & DFC front-face
+    const failingFetch = vi.fn(async () => new Response('Down', { status: 503 })) as unknown as typeof fetch;
+    const dfcCard: CompactCard = {
+      ...SOL_RING,
+      id: 'id-esika',
+      oracleId: 'ora-esika',
+      name: 'Esika, God of the Tree // The Prismatic Bridge',
+      priceUsd: 12.0,
+    };
+    const offlineResolved = await resolveCollectionImport('1 Sol Ring (CMM) 410 *F*\n1 Esika, God of the Tree', {
+      resolveCardsByNames: async () => ({
+        'sol ring': SOL_RING,
+        'esika, god of the tree // the prismatic bridge': dfcCard,
+      }),
+      resolveOnlinePrintings: false,
+      fetchImpl: failingFetch,
+      minIntervalMs: 0,
+    });
+    expect(failingFetch).not.toHaveBeenCalled();
+    expect(offlineResolved.oracleFallbackCount).toBe(2);
+    // Foil item via catalog fallback must NOT copy nonfoil priceUsd
+    expect(offlineResolved.items[0]?.priceUsd).toBeNull();
+    expect(offlineResolved.items[1]?.oracleId).toBe('ora-esika');
+
+    const httpFailResolved = await resolveCollectionImport('1 Sol Ring (CMM) 410', {
+      resolveCardsByNames: async () => ({ 'sol ring': SOL_RING }),
+      fetchImpl: failingFetch,
+      minIntervalMs: 0,
+    });
+    expect(failingFetch).toHaveBeenCalledTimes(1);
+    expect(httpFailResolved.oracleFallbackCount).toBe(1);
+
+    // Export escaping for commas/quotes, multiline notes, and filtering out deleted / qty <= 0 items
+    const exportItems: CollectionItemRecord[] = [
+      {
+        id: 'col::1',
+        collectionId: 'col',
+        itemKey: 'o:ora-sol:etched',
+        bucket: 0,
+        oracleId: 'ora-sol',
+        finish: 'etched',
+        quantity: 1,
+        name: 'Korvold, "Fae-Cursed" King',
+        commanderLegal: true,
+        lastPriceUsd: null,
+        note: 'Line 1\nLine 2',
+        addedAt: '2026-12-08T00:00:00.000Z',
+        updatedAt: '2026-12-08T00:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'col::deleted',
+        collectionId: 'col',
+        itemKey: 'o:ora-del:nonfoil',
+        bucket: 0,
+        oracleId: 'ora-del',
+        finish: 'nonfoil',
+        quantity: 1,
+        name: 'Deleted Card',
+        commanderLegal: true,
+        lastPriceUsd: 5,
+        addedAt: '2026-12-08T00:00:00.000Z',
+        updatedAt: '2026-12-08T00:00:00.000Z',
+        deletedAt: '2026-12-09T00:00:00.000Z',
+      },
+    ];
+    const escapedCsv = exportCollectionToCsv(exportItems);
+    expect(escapedCsv).toContain('"Korvold, ""Fae-Cursed"" King"');
+    expect(escapedCsv).not.toContain('Deleted Card');
+    const escapedText = exportCollectionToText(exportItems, { name: 'Binder', description: 'Notes' });
+    expect(escapedText).toContain('// Description: Notes');
+    expect(escapedText).toContain('*E* // note: Line 1 Line 2');
+    expect(escapedText).not.toContain('Deleted Card');
+  });
 });

@@ -124,12 +124,18 @@ describe('commanderRules', () => {
     expect(canPairCommanders(doctor, companion)).toBe(true);
     expect(canPairCommanders(companion, doctor)).toBe(true);
 
-    // Invalid cross-mechanic & duplicate pairings
+    // Invalid cross-mechanic & duplicate pairings (including case-insensitive name, asymmetric partner-with, ineligible a)
     expect(canPairCommanders(thrasios, thrasios)).toBe(false);
-    expect(canPairCommanders(thrasios, makeCard({ id: 'p1-alt', name: 'Thrasios, Triton Hero', partnerType: 'partner' }))).toBe(false);
+    expect(canPairCommanders(thrasios, makeCard({ id: 'p1-alt', name: 'thrasios, triton hero', partnerType: 'partner' }))).toBe(false);
     expect(canPairCommanders(thrasios, eleven)).toBe(false);
     expect(canPairCommanders(thrasios, folkHero)).toBe(false);
     expect(canPairCommanders(pir, blas)).toBe(false);
+    expect(
+      canPairCommanders(
+        pir,
+        makeCard({ id: 'pw-asym', name: 'Toothy, Imaginary Friend', partnerType: 'partner-with' }),
+      ),
+    ).toBe(false);
     expect(canPairCommanders(karlach, karlach)).toBe(false);
     expect(canPairCommanders(karlach, makeCard({ id: 'cb2', name: 'Jaheira', partnerType: 'choose-background' }))).toBe(false);
     expect(canPairCommanders(folkHero, makeCard({ id: 'bg2', name: 'Cultist', partnerType: 'background' }))).toBe(false);
@@ -137,6 +143,7 @@ describe('commanderRules', () => {
     expect(canPairCommanders(companion, makeCard({ id: 'dc2', name: 'Clara Oswald', partnerType: 'doctors-companion' }))).toBe(false);
     expect(canPairCommanders(thrasios, regularCmd)).toBe(false);
     expect(canPairCommanders(thrasios, makeCard({ id: 'nc', name: 'Not Legal', isCommanderEligible: false, partnerType: 'partner' }))).toBe(false);
+    expect(canPairCommanders(makeCard({ id: 'nc-a', name: 'Not Legal A', isCommanderEligible: false, partnerType: 'partner' }), thrasios)).toBe(false);
   });
 
   it('merges combined color identity in canonical WUBRG order and checks 99 legality', () => {
@@ -206,23 +213,38 @@ describe('commanderRules', () => {
     expect(getMaxAllowedCopies(dwarves)).toBe(7);
     expect(getMaxAllowedCopies(nazgul)).toBe(9);
 
-    // Already in Command Zone
+    // Already in Command Zone (same ID and different printing with same name)
     expect(canAddCardToDeck(cmd, 0, [cmd], true)).toEqual({
       allowed: false,
       reason: 'Already in Command Zone',
     });
+    expect(canAddCardToDeck({ ...cmd, id: 'cmd-g-reprint' }, 0, [cmd], true)).toEqual({
+      allowed: false,
+      reason: 'Already in Command Zone',
+    });
 
-    // Color identity checks
-    expect(canAddCardToDeck(counterspell, 0, [cmd], true)).toEqual({
+    // Color identity checks (default enforce=true, partner combined identity, colorless commander)
+    expect(canAddCardToDeck(counterspell, 0, [cmd])).toEqual({
+      allowed: false,
+      reason: 'Outside Commander color identity',
+    });
+    const bluePartner = makeCard({ id: 'cmd-u', name: 'Blue Partner', colorIdentity: ['U'] });
+    expect(canAddCardToDeck(counterspell, 0, [cmd, bluePartner], true)).toEqual({ allowed: true });
+    const colorlessCmd = makeCard({ id: 'cmd-c', name: 'Kozilek', colorIdentity: [] });
+    expect(canAddCardToDeck(llanowar, 0, [colorlessCmd], true)).toEqual({
       allowed: false,
       reason: 'Outside Commander color identity',
     });
     expect(canAddCardToDeck(counterspell, 0, [cmd], false)).toEqual({ allowed: true });
     expect(canAddCardToDeck(counterspell, 0, [], true)).toEqual({ allowed: true });
 
-    // Singleton limit
+    // Singleton limit (at and above max)
     expect(canAddCardToDeck(llanowar, 0, [cmd], true)).toEqual({ allowed: true });
     expect(canAddCardToDeck(llanowar, 1, [cmd], true)).toEqual({
+      allowed: false,
+      reason: 'Singleton limit (1 copy)',
+    });
+    expect(canAddCardToDeck(llanowar, 3, [cmd], true)).toEqual({
       allowed: false,
       reason: 'Singleton limit (1 copy)',
     });
@@ -259,8 +281,16 @@ describe('commanderRules', () => {
 
     const q = buildCommanderSynergyQuery([korvold, companion]);
     expect(q).toBe('aristocrats tokens counters treasures graveyard draw');
-    expect(q.split(' ').length).toBeLessThanOrEqual(6);
+    expect(buildCommanderSynergyQuery([])).toBe('');
     expect(buildCommanderSynergyQuery([makeCard()])).toBe('');
+    // Deduplicates shared tags between themes and roles and truncates >6 themes at 6
+    const manyThemes = makeCard({
+      themes: ['a', 'b', 'c', 'd', 'e', 'f', 'g'],
+      roles: ['ramp'],
+    });
+    expect(buildCommanderSynergyQuery([manyThemes])).toBe('a b c d e f');
+    const sharedTag = makeCard({ themes: ['ramp'], roles: ['ramp', 'draw'] });
+    expect(buildCommanderSynergyQuery([sharedTag])).toBe('ramp draw');
   });
 
   it('produces compatible partner search filters for all partner mechanics', () => {
@@ -299,6 +329,14 @@ describe('commanderRules', () => {
       commanderOnly: true,
       partnerType: 'partner-with',
       query: '"Toothy, Imaginary Friend"',
+    });
+
+    expect(
+      getCompatiblePartnerFilter(makeCard({ partnerType: 'partner-with' })),
+    ).toEqual({
+      commanderOnly: true,
+      partnerType: 'partner-with',
+      query: '',
     });
 
     expect(getCompatiblePartnerFilter(makeCard({ partnerType: undefined }))).toBeNull();

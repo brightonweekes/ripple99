@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import Dexie, { type Table } from 'dexie';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { MtgCardDatabase } from '../db/cardDb.js';
 import {
   clearCloudDecksForOwner,
@@ -46,24 +46,32 @@ function makeSampleCard(id: string, name: string, isCommander = false): CompactC
 }
 
 describe('deckDb Multi-Deck IndexedDB Persistence', () => {
-  const createdDbs: MtgCardDatabase[] = [];
+  let sharedDb: MtgCardDatabase;
+  const isolatedDbs: MtgCardDatabase[] = [];
 
-  function createTestDb(suffix: string): MtgCardDatabase {
-    const db = new MtgCardDatabase(`mtg-deck-test-${suffix}-${Math.random().toString(36).slice(2)}`);
-    createdDbs.push(db);
-    return db;
-  }
+  beforeAll(() => {
+    sharedDb = new MtgCardDatabase(`mtg-deck-shared-${Math.random().toString(36).slice(2)}`);
+  });
+
+  beforeEach(async () => {
+    await Promise.all([sharedDb.decks.clear(), sharedDb.syncMeta.clear()]);
+  });
 
   afterEach(async () => {
-    while (createdDbs.length > 0) {
-      const db = createdDbs.pop()!;
+    while (isolatedDbs.length > 0) {
+      const db = isolatedDbs.pop()!;
       db.close();
       await db.delete();
     }
   });
 
+  afterAll(async () => {
+    sharedDb.close();
+    await sharedDb.delete();
+  });
+
   it('saves, lists, duplicates, deletes, and hydrates multiple Commander decks in IndexedDB', async () => {
-    const db = createTestDb('crud');
+    const db = sharedDb;
     const marwyn = makeSampleCard('cmd-marwyn', 'Marwyn, the Nurturer', true);
     const solRing = makeSampleCard('sol-ring', 'Sol Ring');
     const eternalWitness = makeSampleCard('ewit', 'Eternal Witness');
@@ -105,7 +113,7 @@ describe('deckDb Multi-Deck IndexedDB Persistence', () => {
     expect(listed[0]!.id).toBe('deck-b');
     expect(listed[1]!.id).toBe('deck-a');
 
-    // Duplicate draftA
+    // Duplicate draftA (custom name, default "(Copy)" name, and missing sourceId -> null)
     const duplicated = await duplicateSavedDeckRecord('deck-a', 'Marwyn Budget Version', db);
     expect(duplicated).not.toBeNull();
     expect(duplicated!.id).not.toBe('deck-a');
@@ -114,7 +122,11 @@ describe('deckDb Multi-Deck IndexedDB Persistence', () => {
     expect(duplicated!.mainboard).toEqual({ 'sol-ring': 1 });
     expect(duplicated!.sideboard).toEqual({ ewit: 1 });
 
-    // Hydrate record back into a full DeckDraft
+    const defaultDup = await duplicateSavedDeckRecord('deck-a', '   ', db);
+    expect(defaultDup?.name).toBe('Marwyn Elfball (Copy)');
+    expect(await duplicateSavedDeckRecord('missing-id', undefined, db)).toBeNull();
+
+    // Hydrate record back into a full DeckDraft (including duplicate key merge, commander dedupe, lock override)
     const fetched = await getSavedDeckRecord('deck-a', db);
     expect(fetched).toBeDefined();
     const ids = collectRecordCardIds(fetched!);
@@ -129,15 +141,41 @@ describe('deckDb Multi-Deck IndexedDB Persistence', () => {
     expect(hydrated.mainboard['sol-ring']?.quantity).toBe(1);
     expect(hydrated.sideboard.ewit?.card.name).toBe('Eternal Witness');
 
+    const mergedHydrated = hydrateSavedRecordToDraft(
+      {
+        ...fetched!,
+        commanderIds: ['cmd-marwyn', 'cmd-marwyn'],
+        mainboard: { 'sol-ring': 1, 'oracle-sol-ring': 2, 'zero-qty': 0, missing: 1 },
+      },
+      {
+        'cmd-marwyn': marwyn,
+        'sol-ring': solRing,
+        'oracle-sol-ring': solRing,
+      },
+      false,
+    );
+    expect(mergedHydrated.commanders).toHaveLength(1);
+    expect(mergedHydrated.mainboard['sol-ring']?.quantity).toBe(3);
+    expect(mergedHydrated.lockSearchToCommanderIdentity).toBe(false);
+
+    // Blank name defaults to Untitled Commander Deck & qty <= 0 dropped in deckDraftToSavedRecord
+    const sanitizedRec = deckDraftToSavedRecord({
+      ...draftA,
+      name: '   ',
+      mainboard: { [solRing.id]: { card: solRing, quantity: 0 } },
+    });
+    expect(sanitizedRec.name).toBe('Untitled Commander Deck');
+    expect(sanitizedRec.mainboard).toEqual({});
+
     // Delete deck-b
     await deleteSavedDeckRecord('deck-b', db);
     const remaining = await listSavedDeckRecords(db);
     expect(remaining.some((d) => d.id === 'deck-b')).toBe(false);
-    expect(remaining.length).toBe(2);
+    expect(remaining.length).toBe(3);
   });
 
   it('preserves description, lockSearchToCommanderIdentity, and cloud/synergy metadata across save and hydrate', async () => {
-    const db = createTestDb('cloud-fields');
+    const db = sharedDb;
     const marwyn = makeSampleCard('cmd-marwyn', 'Marwyn, the Nurturer', true);
     const solRing = makeSampleCard('sol-ring', 'Sol Ring');
 
@@ -228,7 +266,7 @@ describe('deckDb Multi-Deck IndexedDB Persistence', () => {
   });
 
   it('supports soft-delete tombstones, includeDeleted listing, owner clearing, and syncMeta', async () => {
-    const db = createTestDb('tombstones-and-owner');
+    const db = sharedDb;
     const solRing = makeSampleCard('sol-ring', 'Sol Ring');
 
     const baseDraft = (id: string, ownerUid: string | null, updatedAt: string): DeckDraft => ({
@@ -264,6 +302,12 @@ describe('deckDb Multi-Deck IndexedDB Persistence', () => {
     const allDecks = await listSavedDeckRecords(db, { includeDeleted: true });
     expect(allDecks.map((d) => d.id)).toContain('alice-1');
     expect(allDecks).toHaveLength(4);
+
+    // activeUid filtering & missing ID / empty owner guards
+    const aliceOnly = await listSavedDeckRecords(db, { activeUid: 'uid-alice' });
+    expect(aliceOnly.map((d) => d.id)).toEqual(['alice-2', 'local-1']);
+    expect(await softDeleteSavedDeckRecord('nonexistent-deck', db)).toBeNull();
+    expect(await clearCloudDecksForOwner('', db)).toBe(0);
 
     // clearCloudDecksForOwner deletes only uid-alice's decks (including tombstones)
     const deletedCount = await clearCloudDecksForOwner('uid-alice', db);
@@ -364,7 +408,7 @@ describe('deckDb Multi-Deck IndexedDB Persistence', () => {
     legacy.close();
 
     const upgraded = new MtgCardDatabase(dbName);
-    createdDbs.push(upgraded);
+    isolatedDbs.push(upgraded);
 
     const migratedDeck = await getSavedDeckRecord('legacy-deck-1', upgraded);
     expect(migratedDeck).toBeDefined();
@@ -382,6 +426,16 @@ describe('deckDb Multi-Deck IndexedDB Persistence', () => {
 
     const preservedCollection = await upgraded.collection.get('sol-1');
     expect(preservedCollection?.quantity).toBe(3);
+
+    // Dexie v4 upgrade migrates legacy collection rows into collections + collectionItems
+    const v4Collections = await upgraded.collections.toArray();
+    expect(v4Collections).toHaveLength(1);
+    expect(v4Collections[0]!.isDefault).toBe(true);
+    expect(v4Collections[0]!.totalCards).toBe(3);
+    const v4Items = await upgraded.collectionItems.toArray();
+    expect(v4Items).toHaveLength(1);
+    expect(v4Items[0]!.quantity).toBe(3);
+    expect(v4Items[0]!.oracleId).toBe('sol-1');
 
     const preservedSnapshot = await upgraded.catalogSnapshots.get('commander-oracle');
     expect(preservedSnapshot?.cards).toHaveLength(1);

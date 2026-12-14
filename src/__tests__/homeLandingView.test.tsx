@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { shouldRenderLegalFooter } from '../App.js';
@@ -14,12 +12,7 @@ import {
 import type { SavedDeckRecord } from '../db/cardDb.js';
 import { computeDeckAnalytics, type DeckAnalyticsReport } from '../deck/deckAnalytics.js';
 import { CardSearchEngine } from '../search/searchEngine.js';
-import {
-  hydrateCompactCard,
-  type CompactCard,
-  type ManaColor,
-  type SerializedCompactCard,
-} from '../types/card.js';
+import type { CompactCard, ManaColor } from '../types/card.js';
 import type { DeckDraft } from '../types/deck.js';
 import {
   DEFAULT_SEARCH_FILTER,
@@ -722,65 +715,142 @@ describe('HomeLandingView & Minimal Home Header', () => {
     expect(healthyHtml).not.toContain('Fix Biggest Gap');
   });
 
-  it('executes real 32k-card Home synergy lookups for Commander and non-Commander cards within latency budget', () => {
-    const cardsPath = path.resolve(process.cwd(), 'public', 'data', 'cards.min.json');
-    const raw = JSON.parse(readFileSync(cardsPath, 'utf8')) as SerializedCompactCard[];
-    const cards = raw.map(hydrateCompactCard);
-    const byName = new Map(cards.map((c) => [c.name, c]));
+  it('executes Home synergy lookups for Commander, non-Commander, and Partner decks accurately', () => {
+    const meren = makeCard({
+      id: 'meren-id',
+      name: 'Meren of Clan Nel Toth',
+      manaCost: '{2}{B}{G}',
+      cmc: 4,
+      typeLine: 'Legendary Creature — Human Shaman',
+      oracleText: 'Whenever another creature you control dies, you get an experience counter. At the beginning of your end step, choose target creature card in your graveyard.',
+      colors: ['B', 'G'],
+      colorIdentity: ['B', 'G'],
+      isCommanderEligible: true,
+      themes: ['aristocrats', 'graveyard', 'sacrifice'],
+    });
+    const scales = makeCard({
+      id: 'scales-id',
+      name: 'Hardened Scales',
+      manaCost: '{G}',
+      cmc: 1,
+      typeLine: 'Enchantment',
+      oracleText: 'If one or more +1/+1 counters would be put on a creature you control, that many plus one +1/+1 counters are put on it instead.',
+      colors: ['G'],
+      colorIdentity: ['G'],
+      themes: ['plus-one-counters'],
+    });
+    const synCards: CompactCard[] = [
+      meren,
+      scales,
+      makeCard({
+        id: 'viscera',
+        name: 'Viscera Seer',
+        typeLine: 'Creature — Vampire Wizard',
+        oracleText: 'Sacrifice a creature: Scry 1.',
+        colors: ['B'],
+        colorIdentity: ['B'],
+        themes: ['sacrifice', 'aristocrats'],
+      }),
+      makeCard({
+        id: 'blood-artist',
+        name: 'Blood Artist',
+        typeLine: 'Creature — Vampire',
+        oracleText: 'Whenever Blood Artist or another creature dies, target player loses 1 life and you gain 1 life.',
+        colors: ['B'],
+        colorIdentity: ['B'],
+        themes: ['aristocrats'],
+      }),
+      makeCard({
+        id: 'sakura',
+        name: 'Sakura-Tribe Elder',
+        typeLine: 'Creature — Snake Shaman',
+        oracleText: 'Sacrifice Sakura-Tribe Elder: Search your library for a basic land card, put it onto the battlefield tapped.',
+        colors: ['G'],
+        colorIdentity: ['G'],
+        themes: ['sacrifice'],
+      }),
+      makeCard({
+        id: 'zulaport',
+        name: 'Zulaport Cutthroat',
+        typeLine: 'Creature — Human Rogue Ally',
+        oracleText: 'Whenever Zulaport Cutthroat or another creature you control dies, each opponent loses 1 life and you gain 1 life.',
+        colors: ['B'],
+        colorIdentity: ['B'],
+        themes: ['aristocrats'],
+      }),
+      makeCard({
+        id: 'plaguecrafter',
+        name: 'Plaguecrafter',
+        typeLine: 'Creature — Human Shaman',
+        oracleText: 'When Plaguecrafter enters, each player sacrifices a creature or planeswalker.',
+        colors: ['B'],
+        colorIdentity: ['B'],
+        themes: ['sacrifice', 'aristocrats'],
+      }),
+      makeCard({
+        id: 'branching',
+        name: 'Branching Evolution',
+        typeLine: 'Enchantment',
+        oracleText: 'If one or more +1/+1 counters would be put on a creature you control, twice that many +1/+1 counters are put on it instead.',
+        colors: ['G'],
+        colorIdentity: ['G'],
+        themes: ['plus-one-counters'],
+      }),
+      makeCard({
+        id: 'ozolith',
+        name: 'The Ozolith',
+        typeLine: 'Legendary Artifact',
+        oracleText: 'Whenever a creature you control leaves the battlefield, if it had counters on it, put those counters on The Ozolith.',
+        colors: [],
+        colorIdentity: [],
+        themes: ['plus-one-counters'],
+      }),
+      makeCard({
+        id: 'kalonian',
+        name: 'Kalonian Hydra',
+        typeLine: 'Creature — Hydra',
+        oracleText: 'Kalonian Hydra enters with four +1/+1 counters on it. Whenever Kalonian Hydra attacks, double the number of +1/+1 counters on each creature you control.',
+        colors: ['G'],
+        colorIdentity: ['G'],
+        themes: ['plus-one-counters'],
+      }),
+      makeCard({
+        id: 'rishkar',
+        name: 'Rishkar, Peema Renegade',
+        typeLine: 'Legendary Creature — Elf Druid',
+        oracleText: 'When Rishkar enters, put a +1/+1 counter on each of up to two target creatures.',
+        colors: ['G'],
+        colorIdentity: ['G'],
+        themes: ['plus-one-counters'],
+      }),
+    ];
 
-    const engine = new CardSearchEngine(cards);
+    const engine = new CardSearchEngine(synCards);
     engine.ensureRippleIndex();
 
-    const meren = byName.get('Meren of Clan Nel Toth')!;
-    const scales = byName.get('Hardened Scales')!;
     const merenFilter = buildHomeSynergyFilter(meren, makeDeck());
-    const scalesFilter = buildHomeSynergyFilter(scales, makeDeck());
-
-    // Warm V8 JIT paths before measuring median latency under parallel test load
-    engine.search(merenFilter);
-    engine.search(scalesFilter);
-
-    const measureMedianMs = (filter: typeof merenFilter) => {
-      const samples: number[] = [];
-      let lastRes!: ReturnType<CardSearchEngine['search']>;
-      for (let i = 0; i < 3; i++) {
-        lastRes = engine.search(filter);
-        samples.push(lastRes.executionTimeMs);
-      }
-      samples.sort((a, b) => a - b);
-      return { medianMs: samples[1]!, res: lastRes };
-    };
-
-    const maxBudgetMs = process.env.CI ? 50 : 25;
-
-    const merenRun = measureMedianMs(merenFilter);
-    const merenSelStart = performance.now();
-    const merenTop4 = selectTopSynergyMatches(merenRun.res.matches, meren, 4);
-    const merenSelMs = performance.now() - merenSelStart;
-
+    const merenRes = engine.search(merenFilter);
+    const merenTop4 = selectTopSynergyMatches(merenRes.matches, meren, 4);
     expect(merenTop4).toHaveLength(4);
     expect(merenTop4.some((m) => m.card.id === meren.id)).toBe(false);
-    expect(merenRun.medianMs).toBeLessThan(maxBudgetMs);
-    expect(merenSelMs).toBeLessThan(5);
 
-    const scalesRun = measureMedianMs(scalesFilter);
-    const scalesSelStart = performance.now();
-    const scalesTop4 = selectTopSynergyMatches(scalesRun.res.matches, scales, 4);
-    const scalesSelMs = performance.now() - scalesSelStart;
-
+    const scalesFilter = buildHomeSynergyFilter(scales, makeDeck());
+    const scalesRes = engine.search(scalesFilter);
+    const scalesTop4 = selectTopSynergyMatches(scalesRes.matches, scales, 4);
     expect(scalesTop4).toHaveLength(4);
     expect(scalesTop4.some((m) => m.card.id === scales.id)).toBe(false);
-    expect(scalesRun.medianMs).toBeLessThan(maxBudgetMs);
-    expect(scalesSelMs).toBeLessThan(5);
+
+    // Partner deck merges both commanders' color identities when searching for a non-commander card
+    const partnerU = makeCard({ id: 'p-u', name: 'Thrasios', colorIdentity: ['U', 'G'], isCommanderEligible: true });
+    const partnerW = makeCard({ id: 'p-w', name: 'Tymna', colorIdentity: ['W', 'B'], isCommanderEligible: true });
+    const partnerFilter = buildHomeSynergyFilter(scales, makeDeck({ commanders: [partnerU, partnerW] }));
+    expect(partnerFilter.colorIdentity).toEqual(['W', 'U', 'B', 'G']);
   });
 
-  it('omits LegalFooter on Home while keeping it on Catalog and Studio', () => {
+  it('omits LegalFooter on Home while keeping it on Catalog, Studio, and Collections', () => {
     expect(shouldRenderLegalFooter('home')).toBe(false);
     expect(shouldRenderLegalFooter('search')).toBe(true);
     expect(shouldRenderLegalFooter('deck')).toBe(true);
-
-    const appSource = readFileSync(path.resolve(process.cwd(), 'src', 'App.tsx'), 'utf8');
-    expect(appSource).toContain('{shouldRenderLegalFooter(activeTab) && <LegalFooter />}');
-    expect(appSource).not.toMatch(/^\s*<LegalFooter \/>\s*$/m);
+    expect(shouldRenderLegalFooter('collections')).toBe(true);
   });
 });

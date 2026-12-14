@@ -87,17 +87,21 @@ function makeSyntheticCardRgba(seed: number, width = 96, height = 134): RgbaImag
   const frameG = 60 + Math.floor(rand() * 170);
   const frameB = 60 + Math.floor(rand() * 170);
 
-  // Generate 5 distinct geometric blobs/stripes inside art box + card body
-  const shapes = Array.from({ length: 6 }, () => ({
-    cx: 0.1 + rand() * 0.8,
-    cy: 0.12 + rand() * 0.72,
-    rx: 0.08 + rand() * 0.25,
-    ry: 0.06 + rand() * 0.22,
-    r: Math.floor(rand() * 255),
-    g: Math.floor(rand() * 255),
-    b: Math.floor(rand() * 255),
-    angle: rand() * Math.PI,
-  }));
+  // Generate 6 distinct geometric blobs/stripes inside art box + card body (precompute trig!)
+  const shapes = Array.from({ length: 6 }, () => {
+    const angle = rand() * Math.PI;
+    return {
+      cx: 0.1 + rand() * 0.8,
+      cy: 0.12 + rand() * 0.72,
+      invRx: 1 / (0.08 + rand() * 0.25),
+      invRy: 1 / (0.06 + rand() * 0.22),
+      r: Math.floor(rand() * 255),
+      g: Math.floor(rand() * 255),
+      b: Math.floor(rand() * 255),
+      cos: Math.cos(angle),
+      sin: Math.sin(angle),
+    };
+  });
 
   for (let y = 0; y < height; y++) {
     const yn = y / height;
@@ -117,10 +121,8 @@ function makeSyntheticCardRgba(seed: number, width = 96, height = 134): RgbaImag
         for (const sh of shapes) {
           const dx = xn - sh.cx;
           const dy = yn - sh.cy;
-          const cos = Math.cos(sh.angle);
-          const sin = Math.sin(sh.angle);
-          const rx = (dx * cos + dy * sin) / sh.rx;
-          const ry = (-dx * sin + dy * cos) / sh.ry;
+          const rx = (dx * sh.cos + dy * sh.sin) * sh.invRx;
+          const ry = (-dx * sh.sin + dy * sh.cos) * sh.invRy;
           if (rx * rx + ry * ry <= 1) {
             r = Math.round(r * 0.25 + sh.r * 0.75);
             g = Math.round(g * 0.25 + sh.g * 0.75);
@@ -395,6 +397,87 @@ describe('Phase 1 — Offline Scanner Index Pipeline & Binary Codecs', () => {
     const cryptOracle = built.printingsIndex.oracles.find((o) => o.name === 'Mana Crypt');
     expect(cryptOracle).toBeDefined();
     expect(Boolean(cryptOracle!.flags & ORACLE_FLAG.COMMANDER_LEGAL)).toBe(false);
+
+    // Edge cases: ineligible printings (oversized, memorabilia, missing image_status),
+    // treatment flags (retro/extended/full-art/textless/serialized), empty finishes -> HAS_NONFOIL,
+    // missing illustration_id fallback, and earliest release year retained across out-of-order printings
+    const edgeBuilt = buildScannerCatalogFromCards([
+      {
+        id: '00000000-0000-4000-8000-000000000010',
+        oracle_id: '10000000-0000-4000-8000-000000000010',
+        name: 'Oversized Card',
+        layout: 'normal',
+        set: 'cmd',
+        collector_number: '1',
+        oversized: true,
+        games: ['paper'],
+        image_uris: { normal: 'https://cards.scryfall.io/normal/front/ov.jpg' },
+      },
+      {
+        id: '00000000-0000-4000-8000-000000000011',
+        oracle_id: '10000000-0000-4000-8000-000000000011',
+        name: 'Memorabilia Card',
+        layout: 'normal',
+        set: 'ced',
+        set_type: 'memorabilia',
+        collector_number: '2',
+        games: ['paper'],
+        image_uris: { normal: 'https://cards.scryfall.io/normal/front/mem.jpg' },
+      },
+      {
+        id: '00000000-0000-4000-8000-000000000012',
+        oracle_id: '10000000-0000-4000-8000-000000000012',
+        name: 'Missing Image Card',
+        layout: 'normal',
+        set: 'cmm',
+        collector_number: '3',
+        image_status: 'missing',
+        games: ['paper'],
+        image_uris: { normal: 'https://cards.scryfall.io/normal/front/miss.jpg' },
+      },
+      {
+        id: '00000000-0000-4000-8000-000000000013',
+        oracle_id: '10000000-0000-4000-8000-000000000013',
+        name: 'Fancy Printing Later',
+        layout: 'normal',
+        set: 'cmm',
+        set_name: 'Commander Masters',
+        collector_number: '500',
+        frame: '1997',
+        frame_effects: ['extendedart'],
+        full_art: true,
+        textless: true,
+        promo_types: ['serialized'],
+        released_at: '2025-01-01',
+        games: ['paper'],
+        finishes: [],
+        image_uris: { normal: 'https://cards.scryfall.io/normal/front/fancy.jpg' },
+      },
+      {
+        id: '00000000-0000-4000-8000-000000000014',
+        oracle_id: '10000000-0000-4000-8000-000000000013',
+        name: 'Fancy Printing Earlier',
+        layout: 'normal',
+        set: 'cmm',
+        set_name: 'Commander Masters',
+        collector_number: '501',
+        released_at: '2023-08-04',
+        games: ['paper'],
+        image_uris: { normal: 'https://cards.scryfall.io/normal/front/fancy2.jpg' },
+      },
+    ]);
+    expect(edgeBuilt.stats.skippedRecords).toBe(3);
+    expect(edgeBuilt.printingsIndex.collectorNumbers).toEqual(['500', '501']);
+    expect(edgeBuilt.printingsIndex.sets[0]!.releaseYear).toBe(2023);
+    const flags0 = edgeBuilt.printingsIndex.treatmentFlags[0]!;
+    expect(Boolean(flags0 & PRINTING_FLAG.HAS_NONFOIL)).toBe(true);
+    expect(Boolean(flags0 & PRINTING_FLAG.RETRO)).toBe(true);
+    expect(Boolean(flags0 & PRINTING_FLAG.EXTENDED_ART)).toBe(true);
+    expect(Boolean(flags0 & PRINTING_FLAG.FULL_ART)).toBe(true);
+    expect(Boolean(flags0 & PRINTING_FLAG.TEXTLESS)).toBe(true);
+    expect(Boolean(flags0 & PRINTING_FLAG.SERIALIZED)).toBe(true);
+    // Missing illustration_id falls back per card so both get separate artwork jobs
+    expect(edgeBuilt.artworkJobs).toHaveLength(2);
   });
 
   it('matches set symbols accurately across Common (black), Uncommon (silver), Rare (gold), and Mythic (orange) colors', async () => {
@@ -409,52 +492,67 @@ describe('Phase 1 — Offline Scanner Index Pipeline & Binary Codecs', () => {
     const setNames = Object.keys(svgs);
     const db = new Int8Array(setNames.length * DEFAULT_SET_SYMBOL_DIM);
 
+    const refRgbas = await Promise.all(
+      setNames.map((name) => rasterizeSvgToRgba(svgs[name]!, 32)),
+    );
     for (let i = 0; i < setNames.length; i++) {
-      const rgba = await rasterizeSvgToRgba(svgs[setNames[i]!]!, 32);
-      db.set(computeSetSymbolDescriptorInt8(rgba), i * DEFAULT_SET_SYMBOL_DIM);
+      db.set(computeSetSymbolDescriptorInt8(refRgbas[i]!), i * DEFAULT_SET_SYMBOL_DIM);
     }
 
-    // Re-render each symbol in Common/Uncommon/Rare/Mythic colors on a tan card type-bar background
+    // Re-render each symbol in Common/Uncommon/Rare/Mythic colors on a tan card type-bar background in parallel
     const rarityColors = ['#111111', '#9aa9b8', '#d4a63a', '#e05a1e'];
-    let correct = 0;
-    let total = 0;
-
+    const tasks: Array<{ expectedIdx: number; coloredSvg: string }> = [];
     for (let i = 0; i < setNames.length; i++) {
       for (const color of rarityColors) {
-        total++;
-        const coloredSvg = svgs[setNames[i]!]!
-          .replace('<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">', '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><rect width="64" height="64" fill="#dcd3c2"/>')
-          .replace(/fill="#000"/g, `fill="${color}" stroke="#111" stroke-width="2"`);
-        const raw = await sharp(Buffer.from(coloredSvg), { density: 144 })
-          .ensureAlpha()
-          .resize(32, 32)
-          .raw()
-          .toBuffer();
-        const query = computeSetSymbolDescriptor({
-          data: new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength),
-          width: 32,
-          height: 32,
+        tasks.push({
+          expectedIdx: i,
+          coloredSvg: svgs[setNames[i]!]!
+            .replace(
+              '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">',
+              '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><rect width="64" height="64" fill="#dcd3c2"/>',
+            )
+            .replace(/fill="#000"/g, `fill="${color}" stroke="#111" stroke-width="2"`),
         });
-
-        let bestIdx = -1;
-        let bestScore = -Infinity;
-        for (let j = 0; j < setNames.length; j++) {
-          const score = cosineSimilarityFloatVsInt8(
-            query,
-            db,
-            j * DEFAULT_SET_SYMBOL_DIM,
-            DEFAULT_SET_SYMBOL_DIM,
-          );
-          if (score > bestScore) {
-            bestScore = score;
-            bestIdx = j;
-          }
-        }
-        if (bestIdx === i) correct++;
       }
     }
 
-    expect(correct).toBe(total);
+    const raws = await Promise.all(
+      tasks.map((t) =>
+        sharp(Buffer.from(t.coloredSvg), { density: 72 })
+          .ensureAlpha()
+          .resize(32, 32)
+          .raw()
+          .toBuffer(),
+      ),
+    );
+
+    let correct = 0;
+    for (let tIdx = 0; tIdx < tasks.length; tIdx++) {
+      const raw = raws[tIdx]!;
+      const query = computeSetSymbolDescriptor({
+        data: new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength),
+        width: 32,
+        height: 32,
+      });
+
+      let bestIdx = -1;
+      let bestScore = -Infinity;
+      for (let j = 0; j < setNames.length; j++) {
+        const score = cosineSimilarityFloatVsInt8(
+          query,
+          db,
+          j * DEFAULT_SET_SYMBOL_DIM,
+          DEFAULT_SET_SYMBOL_DIM,
+        );
+        if (score > bestScore) {
+          bestScore = score;
+          bestIdx = j;
+        }
+      }
+      if (bestIdx === tasks[tIdx]!.expectedIdx) correct++;
+    }
+
+    expect(correct).toBe(tasks.length);
   });
 
   it('achieves >= 99.5% Top-1 self-retrieval across 200 synthetic cards under lighting, tint, contrast, and shift perturbations', () => {
@@ -463,7 +561,7 @@ describe('Phase 1 — Offline Scanner Index Pipeline & Binary Codecs', () => {
     const originals: RgbaImageData[] = [];
 
     for (let i = 0; i < N; i++) {
-      const card = makeSyntheticCardRgba(i + 1);
+      const card = makeSyntheticCardRgba(i + 1, 64, 90);
       originals.push(card);
       dbVectors.set(computeDualCardDescriptorInt8(card), i * DEFAULT_ART_VECTOR_DIM);
     }
@@ -613,6 +711,34 @@ describe('Phase 1 — Offline Scanner Index Pipeline & Binary Codecs', () => {
     expect(hit.entries.size).toBe(1);
     const miss = await readVectorDiskCache(cacheFile, 'model-b', 4);
     expect(miss.entries.size).toBe(0);
+    const dimMiss = await readVectorDiskCache(cacheFile, 'model-a', 8);
+    expect(dimMiss.entries.size).toBe(0);
+    const missingFile = await readVectorDiskCache(path.join(cacheDir, 'does-not-exist.bin'), 'model-a', 4);
+    expect(missingFile.entries.size).toBe(0);
+
+    // Unchanged rebuild preserves generatedAt; skipEmbeddings completes with zero fetches
+    fetchCalls.length = 0;
+    const m3 = await buildScannerIndex({
+      outputDir: outDir,
+      cacheDir,
+      cardsOverride: [card1, card2],
+      fetchImpl: mockFetch,
+    });
+    expect(m3.version).toBe(m2.version);
+    expect(m3.generatedAt).toBe(m2.generatedAt);
+    expect(fetchCalls).toEqual([]);
+
+    const skipOut = path.join(workDir, 'skip-out');
+    const mSkip = await buildScannerIndex({
+      outputDir: skipOut,
+      cacheDir: path.join(workDir, 'skip-cache'),
+      cardsOverride: [card1, card2],
+      limitPrintings: 1,
+      skipEmbeddings: true,
+      fetchImpl: mockFetch,
+    });
+    expect(mSkip.counts.printings).toBe(1);
+    expect(fetchCalls).toEqual([]);
 
     // Verify deterministic projection maps 512-dim -> 128-dim consistently
     const raw512 = Float32Array.from({ length: 512 }, (_, i) => Math.sin(i * 0.1));

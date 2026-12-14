@@ -3,6 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   buildFriendInviteUrl,
+  buildSharedCollectionUrl,
   buildSharedDeckUrl,
   getUtf8ByteLength,
   HANDLE_MAX_LEN,
@@ -13,6 +14,7 @@ import {
   MAX_CARDLIST_KEYS,
   MAX_CARDLIST_NOTE_LEN,
   MAX_CLOUD_PAYLOAD_BYTES,
+  MAX_COLLECTION_ITEM_QTY,
   MAX_COLOR_IDENTITY,
   MAX_COMMANDER_IDS,
   MAX_DECK_CARD_COUNT,
@@ -28,9 +30,12 @@ import {
   MIN_PASSWORD_LEN,
   normalizeHandle,
   parseCloudUrlIntents,
+  parseSharedCollectionIdFromSearch,
   RESERVED_HANDLES,
   sanitizeCardListEntries,
   sanitizeCardListPayloadForCloud,
+  sanitizeCollectionChunkForCloud,
+  sanitizeCollectionHeaderForCloud,
   sanitizeDeckPayloadForCloud,
   suggestHandleFromEmail,
   VALID_CARD_LIST_TYPES,
@@ -260,7 +265,6 @@ describe('cloud validation — payload sanitization & byte guardrails', () => {
   });
 
   it('defaults blank deck name and omitted visibility safely, and avoids splitting UTF-16 surrogate pairs', () => {
-    const emojiName = `${'🐉'.repeat(65)}`; // length 130 in UTF-16
     const sanitized = sanitizeDeckPayloadForCloud({
       name: '   ',
       mainboard: { sol: 1 },
@@ -270,7 +274,7 @@ describe('cloud validation — payload sanitization & byte guardrails', () => {
     expect(sanitized.sideboard).toEqual({});
     expect('description' in sanitized).toBe(false);
 
-    // 59 ASCII + 1 astral emoji (surrogate pair across index 59..60 -> total length 121 if 119+'🐉')
+    // 119 ASCII + 1 astral emoji (surrogate pair across index 119..120) must NOT leave a lone high surrogate
     const boundary = `${'x'.repeat(MAX_DECK_NAME_LEN - 1)}🐉`;
     const emojiResult = sanitizeDeckPayloadForCloud({
       name: boundary,
@@ -278,7 +282,14 @@ describe('cloud validation — payload sanitization & byte guardrails', () => {
       visibility: 'public',
     });
     expect(emojiResult.name.length).toBe(MAX_DECK_NAME_LEN - 1);
-    expect(emojiName.length).toBe(130);
+
+    // Prototype-pollution keys are filtered out safely
+    const pollutedMainboard = JSON.parse('{"__proto__":2,"constructor":3,"prototype":1,"sol":1}') as Record<string, number>;
+    const cleanDeck = sanitizeDeckPayloadForCloud({
+      name: 'Safe Keys',
+      mainboard: pollutedMainboard,
+    });
+    expect(Object.keys(cleanDeck.mainboard)).toEqual(['sol']);
   });
 
   it('rejects invalid visibility, > 2 commanders, excessive board keys, and > 40KB payloads', () => {
@@ -826,5 +837,78 @@ describe('cloud validation — firestore.rules parity & null-resource safety', (
     expect(listsBlock).not.toMatch(/allow list:[\s\S]*resource == null/);
     expect(listsBlock).toMatch(/allow update:\s*if isVerified\(\)\s*&& resource != null/);
     expect(listsBlock).toMatch(/allow delete:\s*if isVerified\(\)\s*&& resource != null/);
+  });
+
+  it('sanitizes collection headers, chunks (filtering prototype keys & clamping qty), and collection share URLs', () => {
+    const colUrl = buildSharedCollectionUrl('https://ripple99.pages.dev', '/', 'col-123_abc');
+    expect(colUrl).toBe('https://ripple99.pages.dev/?collection=col-123_abc');
+    expect(parseSharedCollectionIdFromSearch('?collection=col-123_abc')).toBe('col-123_abc');
+    expect(parseSharedCollectionIdFromSearch('?collection=../bad')).toBeNull();
+
+    const header = sanitizeCollectionHeaderForCloud({
+      id: 'col-1',
+      ownerUid: 'uid-alice',
+      ownerHandle: 'alice',
+      name: '  ',
+      kind: 'bogus' as 'collection',
+      countsAsOwned: true,
+      visibility: 'public',
+      sharedWithUids: [],
+      bucketCount: 99,
+      totalCards: -5,
+      uniqueItems: -2,
+      estimatedUsd: -10.556,
+      revision: 1,
+      deletedAt: null,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    });
+    expect(header.name).toBe('My Collection');
+    expect(header.kind).toBe('collection');
+    expect(header.bucketCount).toBe(32);
+    expect(header.totalCards).toBe(0);
+    expect(header.estimatedUsd).toBe(0);
+
+    const pollutedEntries = JSON.parse(
+      JSON.stringify({
+        __proto__: { o: 'ora-bad', f: 'nonfoil', q: 1, nm: 'Bad', cl: true, u: '2026-12-01T00:00:00.000Z' },
+        constructor: { o: 'ora-bad2', f: 'nonfoil', q: 1, nm: 'Bad2', cl: true, u: '2026-12-01T00:00:00.000Z' },
+        'o:ora-sol:foil': {
+          o: 'ora-sol',
+          f: 'invalid-finish',
+          q: MAX_COLLECTION_ITEM_QTY + 50,
+          nm: 'Sol Ring',
+          cl: true,
+          u: '2026-12-01T00:00:00.000Z',
+        },
+        'o:ora-zero:nonfoil': { o: 'ora-zero', f: 'nonfoil', q: 0, nm: 'Zero', cl: true, u: '2026-12-01T00:00:00.000Z' },
+        'o:ora-tomb:nonfoil': {
+          o: 'ora-tomb',
+          f: 'nonfoil',
+          q: 0,
+          nm: 'Deleted',
+          cl: true,
+          u: '2026-12-01T00:00:00.000Z',
+          d: '2026-12-02T00:00:00.000Z',
+        },
+      }),
+    );
+    const cleanChunk = sanitizeCollectionChunkForCloud({
+      collectionId: 'col-1',
+      ownerUid: 'uid-alice',
+      bucket: 99,
+      revision: 1,
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      entries: pollutedEntries,
+    });
+    expect(cleanChunk.bucket).toBe(31);
+    expect(Object.keys(cleanChunk.entries).sort()).toEqual(['o:ora-sol:foil', 'o:ora-tomb:nonfoil']);
+    expect(cleanChunk.entries['o:ora-sol:foil']?.q).toBe(MAX_COLLECTION_ITEM_QTY);
+    expect(cleanChunk.entries['o:ora-sol:foil']?.f).toBe('nonfoil');
+
+    expect(validateEmail('user@-example.com').valid).toBe(false);
+    expect(validateEmail(`${'a'.repeat(250)}@example.com`).valid).toBe(false);
+    expect(humanizeCloudError('raw string error').message).toBe('raw string error');
+    expect(humanizeCloudError({ code: 'auth/user-disabled' }).message).toMatch(/disabled/i);
   });
 });

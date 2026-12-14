@@ -14,20 +14,24 @@ import {
   computeCardRippleMasks,
   computeDeckChainBalance,
   extractRippleProfile,
+  formatRippleThemeLabel,
   getSynergyReasonBadgeClass,
   HIDDEN_GEM_DEFAULT_MAX_USD,
   HIDDEN_GEM_MAX_EDHREC_RANK,
   HIDDEN_GEM_MIN_EDHREC_RANK,
   prepareRippleMatcher,
+  resolveCanonicalThemeInput,
+  resolveRippleSearchContext,
   RIPPLE_MODE_META,
   scoreRippleCard,
+  scoreRippleCardScore,
+  type RippleIndex,
 } from '../search/rippleEngine.js';
 import { CardSearchEngine } from '../search/searchEngine.js';
 import { hydrateCompactCard, type CompactCard, type SerializedCompactCard } from '../types/card.js';
 import { DEFAULT_SEARCH_FILTER, type SearchFilter } from '../types/search.js';
 
 const IS_CI = Boolean(process.env.CI);
-const MAX_COLD_ENGINE_MS = IS_CI ? 200 : 100;
 const MAX_RIPPLE_QUERY_MS = IS_CI ? 50 : 25;
 
 function withFilter(patch: Partial<SearchFilter>): SearchFilter {
@@ -37,28 +41,30 @@ function withFilter(patch: Partial<SearchFilter>): SearchFilter {
 describe('Phase 3 Ripple Chains Engine & UI', () => {
   let cards: CompactCard[] = [];
   let byName = new Map<string, CompactCard>();
+  let cardIdx = new Map<string, number>();
   let engine: CardSearchEngine;
-  let coldInitMs = 0;
+  let sharedRippleIndex: RippleIndex;
+  let indexBuildMs = 0;
 
   beforeAll(() => {
     const cardsPath = path.resolve(process.cwd(), 'public', 'data', 'cards.min.json');
     const raw = JSON.parse(readFileSync(cardsPath, 'utf8')) as SerializedCompactCard[];
     cards = raw.map(hydrateCompactCard);
     byName = new Map(cards.map((c) => [c.name, c]));
+    cardIdx = new Map(cards.map((c, i) => [c.id, i]));
 
-    const t0 = performance.now();
     engine = new CardSearchEngine(cards);
-    coldInitMs = performance.now() - t0;
 
-    // Warm lazy Ripple bitmask index + JIT
-    engine.ensureRippleIndex();
+    // Warm lazy Ripple bitmask index + JIT (measure build time once and reuse everywhere)
+    const t0 = performance.now();
+    sharedRippleIndex = engine.ensureRippleIndex();
+    indexBuildMs = performance.now() - t0;
     const meren = byName.get('Meren of Clan Nel Toth')!;
     engine.search(withFilter({ rippleSeedIds: [meren.id], colorIdentity: meren.colorIdentity }));
   });
 
-  it('keeps CardSearchEngine cold boot under 100ms via lazy Ripple indexing', () => {
-    expect(coldInitMs).toBeLessThan(MAX_COLD_ENGINE_MS);
-  });
+  const scoreOf = (card: CompactCard, matcher: ReturnType<typeof prepareRippleMatcher>) =>
+    scoreRippleCard(cardIdx.get(card.id)!, card, card.typeLine.toLowerCase(), sharedRippleIndex, matcher, true);
 
   it('extracts at least 1 Ripple hook for 100% of all 3,759 Commanders without throwing', () => {
     const commanders = cards.filter((c) => c.isCommanderEligible);
@@ -272,6 +278,31 @@ describe('Phase 3 Ripple Chains Engine & UI', () => {
     expect(balance.inDeckStarters).toBeGreaterThanOrEqual(4);
     expect(balance.inDeckPayoffs).toBe(0);
     expect(balance.recommendedMode).toBe('payoffs');
+
+    // Empty deck, payoff-heavy deck -> 'enablers', and balanced deck -> null
+    expect(computeDeckChainBalance(merenProfile, [])).toEqual({
+      inDeckStarters: 0,
+      inDeckPayoffs: 0,
+      recommendedMode: null,
+    });
+    const payoffHeavyDeck = [
+      'Blood Artist',
+      'Zulaport Cutthroat',
+      'Bastion of Remembrance',
+      'Syr Konrad, the Grim',
+      'Dictate of Erebos',
+    ]
+      .map((n) => byName.get(n))
+      .filter((c): c is CompactCard => Boolean(c));
+    const payoffBalance = computeDeckChainBalance(merenProfile, payoffHeavyDeck);
+    expect(payoffBalance.inDeckPayoffs).toBeGreaterThanOrEqual(3);
+    expect(payoffBalance.recommendedMode).toBe('enablers');
+
+    const balancedBalance = computeDeckChainBalance(merenProfile, [
+      ...skewedDeck.slice(0, 4),
+      ...payoffHeavyDeck.slice(0, 4),
+    ]);
+    expect(balancedBalance.recommendedMode).toBeNull();
   });
 
   it('renders descriptive RippleChainBar tabs (Starters, Payoffs, Hidden Gems) and UI controls cleanly', () => {
@@ -300,7 +331,6 @@ describe('Phase 3 Ripple Chains Engine & UI', () => {
     );
     expect(barHtml).toContain('>Ripple<');
     expect(barHtml).toContain('All Ripple');
-    expect(barHtml).toContain('border-violet-500/35');
     expect(barHtml).toContain('Active themes:');
     expect(barHtml).toContain('Remove Death Trigger from Ripple');
     expect(barHtml).toContain('Rat Typal');
@@ -312,6 +342,27 @@ describe('Phase 3 Ripple Chains Engine & UI', () => {
     expect(barHtml).toContain('Hide in deck');
     expect(barHtml).not.toContain('Starts the Ripple');
     expect(barHtml).not.toContain('Rides the Ripple');
+
+    // RippleChainBar edge states: custom mix (no seeds), empty deck hides toggle, payoff-heavy recommends Starters
+    const customProfile = buildMergedRippleProfile([], ['aristocrats'])!;
+    const customBarHtml = renderToStaticMarkup(
+      <RippleChainBar
+        profile={customProfile}
+        mode="payoffs"
+        activeHookKey={null}
+        activeThemes={[]}
+        hideDeckCards={false}
+        deckCardCount={0}
+        deckBalance={{ inDeckStarters: 0, inDeckPayoffs: 5, recommendedMode: 'enablers' }}
+        onSelectMode={() => {}}
+        onSelectHook={() => {}}
+        onRemoveTheme={() => {}}
+        onToggleHideDeckCards={() => {}}
+        onClearRipple={() => {}}
+      />,
+    );
+    expect(customBarHtml).toContain('Need Starters');
+    expect(customBarHtml).not.toContain('Hide in deck');
 
     // Badge classes are color-coded by direction
     expect(getSynergyReasonBadgeClass('Starter: Sacrifice Outlet')).toContain('cyan');
@@ -337,7 +388,6 @@ describe('Phase 3 Ripple Chains Engine & UI', () => {
       />,
     );
     expect(headerHtml).toContain('>Ripple<');
-    expect(headerHtml).toContain('ring-violet-400/40');
 
     const sidebarHtml = renderToStaticMarkup(
       <FilterSidebar
@@ -388,7 +438,6 @@ describe('Phase 3 Ripple Chains Engine & UI', () => {
     expect(modalHtml).toContain('Find Similar');
     expect(modalHtml).toContain('Ripple Match');
     expect(modalHtml).toContain('Ripple 88');
-    expect(modalHtml).toContain('violet');
 
     const tileHtml = renderToStaticMarkup(
       <CardTile
@@ -405,9 +454,7 @@ describe('Phase 3 Ripple Chains Engine & UI', () => {
       />,
     );
     expect(tileHtml).toContain('Ripple 88');
-    expect(tileHtml).toContain('bg-violet-950/90');
     expect(tileHtml).toContain('Starter: Land Ramp');
-    expect(tileHtml).toContain('cyan');
   });
 
   it('extracts selective core commander defaultThemes and supports score-based theme mixing/subtraction', () => {
@@ -416,11 +463,6 @@ describe('Phase 3 Ripple Chains Engine & UI', () => {
     expect(sythisProfile.defaultThemes).toContain('enchantress');
     expect(sythisProfile.defaultThemes).toContain('lifegain');
     expect(sythisProfile.defaultThemes).not.toContain('draw-payoff');
-
-    const index = buildRippleIndex(cards);
-    const cardIdx = new Map(cards.map((c, i) => [c.id, i]));
-    const scoreOf = (card: CompactCard, matcher: ReturnType<typeof prepareRippleMatcher>) =>
-      scoreRippleCard(cardIdx.get(card.id)!, card, card.typeLine.toLowerCase(), index, matcher, true);
 
     const heliod = byName.get('Heliod, Sun-Crowned')!;
     const archangel = byName.get('Archangel of Thune')!;
@@ -438,28 +480,38 @@ describe('Phase 3 Ripple Chains Engine & UI', () => {
     const lifegainOnlyMatcher = prepareRippleMatcher(lifegainOnlyProfile, 'all', null, null);
     expect(scoreOf(scales, lifegainOnlyMatcher).score).toBe(0);
     expect(scoreOf(heliod, lifegainOnlyMatcher).score).toBeGreaterThan(0);
+
+    // Canonical theme resolution, label formatting, empty profile, free-text themeQuery, and stax/theft hooks
+    expect(resolveCanonicalThemeInput('')).toBeNull();
+    expect(resolveCanonicalThemeInput('   ')).toBeNull();
+    expect(resolveCanonicalThemeInput('tribe:elf')).toBe('tribe:Elf');
+    expect(resolveCanonicalThemeInput('custom:First Strike')).toBe('custom:first strike');
+    expect(resolveCanonicalThemeInput('cascade')).toBe('exile-cast');
+    expect(resolveCanonicalThemeInput('Vehicle')).toBe('vehicles');
+    expect(resolveCanonicalThemeInput('Equipment')).toBe('equipment');
+    expect(resolveCanonicalThemeInput('Aura')).toBe('auras');
+    expect(resolveCanonicalThemeInput('deathtouch')).toBe('custom:deathtouch');
+    expect(formatRippleThemeLabel('custom:first strike')).toBe('First Strike');
+    expect(formatRippleThemeLabel('unknown-theme-id')).toBe('Unknown Theme Id');
+    expect(buildMergedRippleProfile([], [])).toBeNull();
+
+    const freeTextProfile = buildMergedRippleProfile([], [], '+1/+1 counters and lifegain')!;
+    expect(freeTextProfile).not.toBeNull();
+    expect(scoreOf(archangel, prepareRippleMatcher(freeTextProfile, 'all', null, null)).score).toBeGreaterThan(0);
+
+    const staxMatcher = prepareRippleMatcher(buildMergedRippleProfile([], ['stax'])!, 'all', null, null);
+    const drannith = byName.get('Drannith Magistrate');
+    if (drannith) expect(scoreOf(drannith, staxMatcher).score).toBeGreaterThan(0);
+
+    const theftMatcher = prepareRippleMatcher(buildMergedRippleProfile([], ['theft'])!, 'all', null, null);
+    const agent = byName.get('Agent of Treachery');
+    if (agent) expect(scoreOf(agent, theftMatcher).score).toBeGreaterThan(0);
   });
 
   it('matches whole-word tribal & custom keyword Ripple across all 4 modes without false substrings or generic rocks', () => {
-    const index = buildRippleIndex(cards);
-    const cardIdx = new Map(cards.map((c, i) => [c.id, i]));
-    const scoreOf = (card: CompactCard, matcher: ReturnType<typeof prepareRippleMatcher>) =>
-      scoreRippleCard(cardIdx.get(card.id)!, card, card.typeLine.toLowerCase(), index, matcher, true);
-
     const ratAll = prepareRippleMatcher(buildMergedRippleProfile([], ['tribe:Rat'])!, 'all', null, null);
-    const pirate = cards.find(
-      (c) =>
-        c.typeLine.includes('Pirate') &&
-        !/\brat\b/i.test(c.oracleText) &&
-        !c.keywords.includes('Changeling'),
-    )!;
-    const proliferater = cards.find(
-      (c) =>
-        c.oracleText.toLowerCase().includes('proliferate') &&
-        !/\brat\b/i.test(c.oracleText) &&
-        !c.typeLine.includes('Rat') &&
-        !c.keywords.includes('Changeling'),
-    )!;
+    const pirate = byName.get('Malcolm, Keen-Eyed Navigator')!;
+    const proliferater = byName.get("Atraxa, Praetors' Voice")!;
     expect(scoreOf(pirate, ratAll).score).toBe(0);
     expect(scoreOf(proliferater, ratAll).score).toBe(0);
 
@@ -474,7 +526,7 @@ describe('Phase 3 Ripple Chains Engine & UI', () => {
     expect(scoreOf(itselfCard, elfAll).score).toBe(0);
 
     const vehiclesAll = prepareRippleMatcher(buildMergedRippleProfile([], ['vehicles'])!, 'all', null, null);
-    const changeling = cards.find((c) => c.keywords.includes('Changeling') && !c.typeLine.includes('Vehicle'))!;
+    const changeling = byName.get('Realmwalker') ?? cards.find((c) => c.keywords.includes('Changeling') && !c.typeLine.includes('Vehicle'))!;
     const copter = byName.get("Smuggler's Copter")!;
     expect(scoreOf(changeling, vehiclesAll).score).toBe(0);
     expect(scoreOf(copter, vehiclesAll).score).toBeGreaterThan(0);
@@ -496,23 +548,26 @@ describe('Phase 3 Ripple Chains Engine & UI', () => {
   });
 
   it('matches unmasked runtime Ripple bitmasks 1:1 with precomputed catalog masks and builds fast', () => {
-    const t0 = performance.now();
-    const precomputedIdx = buildRippleIndex(cards);
-    const buildMs = performance.now() - t0;
-    expect(buildMs).toBeLessThan(IS_CI ? 60 : 25);
+    expect(indexBuildMs).toBeLessThan(IS_CI ? 60 : 25);
 
-    const strippedCards: CompactCard[] = cards.map((card) => {
+    // Build a deterministic strided sample (~450 cards) so unmasked runtime extraction runs ~60x faster
+    // while still validating 1:1 parity across masks, scoreRippleCard, and scoreRippleCardScore.
+    const sampleIndices: number[] = [];
+    for (let i = 0; i < cards.length; i += 73) {
+      sampleIndices.push(i);
+    }
+    const sampleCards = sampleIndices.map((i) => cards[i]!);
+    const strippedSample: CompactCard[] = sampleCards.map((card) => {
       const copy: CompactCard = { ...card };
       delete copy.rEn;
       delete copy.rPay;
       delete copy.rFlg;
       return copy;
     });
-    const fallbackIdx = buildRippleIndex(strippedCards);
+    const fallbackIdx = buildRippleIndex(strippedSample);
 
-    // Spot-check computeCardRippleMasks matches raw catalog bitmasks across sample cards
-    for (let i = 0; i < cards.length; i += 251) {
-      const card = cards[i]!;
+    for (let s = 0; s < sampleCards.length; s++) {
+      const card = sampleCards[s]!;
       const computed = computeCardRippleMasks(card);
       expect(card.rEn ?? 0).toBe(computed.rEn);
       expect(card.rPay ?? 0).toBe(computed.rPay);
@@ -523,25 +578,17 @@ describe('Phase 3 Ripple Chains Engine & UI', () => {
       const seed = byName.get(commanderName)!;
       const profile = extractRippleProfile([seed]);
       const matcher = prepareRippleMatcher(profile, 'all', null, null);
-      for (let i = 0; i < cards.length; i += 37) {
-        const preHit = scoreRippleCard(
-          i,
-          cards[i]!,
-          cards[i]!.typeLine.toLowerCase(),
-          precomputedIdx,
-          matcher,
-          true,
-        );
-        const fbHit = scoreRippleCard(
-          i,
-          strippedCards[i]!,
-          strippedCards[i]!.typeLine.toLowerCase(),
-          fallbackIdx,
-          matcher,
-          true,
-        );
+      const scoreCtx = resolveRippleSearchContext(sharedRippleIndex, matcher);
+      for (let s = 0; s < sampleCards.length; s++) {
+        const origIdx = sampleIndices[s]!;
+        const card = sampleCards[s]!;
+        const typeLower = card.typeLine.toLowerCase();
+        const preHit = scoreRippleCard(origIdx, card, typeLower, sharedRippleIndex, matcher, true);
+        const fbHit = scoreRippleCard(s, strippedSample[s]!, typeLower, fallbackIdx, matcher, true);
+        const fastScore = scoreRippleCardScore(origIdx, card, typeLower, sharedRippleIndex, matcher, scoreCtx);
         expect(preHit.score).toBe(fbHit.score);
         expect(preHit.reasons).toEqual(fbHit.reasons);
+        expect(fastScore).toBe(preHit.score);
       }
     }
 

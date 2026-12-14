@@ -5,6 +5,7 @@ import {
   buildSnapshotFilename,
   calculateDeckPriceUsd,
   DEFAULT_SNAPSHOT_ORIGIN,
+  downloadDeckSnapshotPng,
   renderDeckSnapshotCanvas,
   SNAPSHOT_CANVAS_HEIGHT,
   SNAPSHOT_CANVAS_WIDTH,
@@ -283,6 +284,54 @@ describe('deckCardExporter', () => {
       label: 'Color Identity Error',
       tone: 'error',
     });
+
+    // Copy-limit error & Incomplete (X/100) badges, surplus role gauge, auto-derived themes, and invalid price clamping
+    const copyViolationCard = makeCard({
+      id: 'dup-bolt',
+      name: 'Lightning Bolt',
+      colors: ['R'],
+      colorIdentity: ['R'],
+      roles: ['removal'],
+    });
+    const copyLimitDeck = buildCards(99, {
+      [copyViolationCard.id]: { card: copyViolationCard, quantity: 2 },
+    });
+    expect(buildDeckSnapshotSummary(copyLimitDeck, computeDeckAnalytics(copyLimitDeck)).legalBadge).toEqual({
+      isLegal: false,
+      label: 'Copy Limit Error',
+      tone: 'error',
+    });
+
+    const incompleteDeck = makeDeck({
+      name: 'Work In Progress',
+      commanders: [cmd],
+      mainboard: {
+        [mountain.id]: { card: mountain, quantity: 5 },
+      },
+    });
+    const incompleteSummary = buildDeckSnapshotSummary(incompleteDeck, computeDeckAnalytics(incompleteDeck), -50);
+    expect(incompleteSummary.legalBadge).toEqual({
+      isLegal: false,
+      label: 'Incomplete (6/100)',
+      tone: 'warning',
+    });
+    expect(incompleteSummary.totalPriceUsd).toBe(0); // negative price clamped to 0
+    // Auto-derived top themes when deck.synergyThemes is empty (commander tokens theme weighs 3x)
+    expect(incompleteSummary.topThemes.map((t) => t.id)).toContain('tokens');
+    // NaN price falls back to calculateDeckPriceUsd
+    expect(buildDeckSnapshotSummary(incompleteDeck, computeDeckAnalytics(incompleteDeck), Number.NaN).totalPriceUsd).toBe(
+      calculateDeckPriceUsd(incompleteDeck),
+    );
+    // Surplus role gauge when exceeding targetMax (e.g. >40 lands)
+    const landHeavyDeck = makeDeck({
+      commanders: [cmd],
+      mainboard: { [mountain.id]: { card: mountain, quantity: 55 } },
+    });
+    const landGauge = buildDeckSnapshotSummary(landHeavyDeck, computeDeckAnalytics(landHeavyDeck)).roleGauges.find(
+      (g) => g.role === 'lands',
+    );
+    expect(landGauge?.status).toBe('surplus');
+    expect(landGauge?.pct).toBe(100);
   });
 
   it('sanitizes long, accented, and punctuation-heavy deck names into safe .png filenames', () => {
@@ -548,6 +597,81 @@ describe('deckCardExporter', () => {
       expect(directOptionsResult.summary.qr.shareUrl).toBe(
         'https://ripple99.pages.dev/?deck=direct-opt',
       );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('handles canvas error paths, colorless fallback, and downloadDeckSnapshotPng (toBlob & toDataURL)', async () => {
+    const colorlessCmd = makeCard({
+      id: 'koz',
+      name: 'Kozilek, Butcher of Truth',
+      colorIdentity: [],
+      isCommanderEligible: true,
+    });
+    const deck = makeDeck({
+      name: 'A Very Long Colorless Eldrazi Deck Name That Should Truncate Cleanly On Canvas Header',
+      commanders: [colorlessCmd],
+    });
+    const analytics = computeDeckAnalytics(deck);
+
+    // Missing document without targetCanvas throws
+    await expect(renderDeckSnapshotCanvas(deck, analytics, 10)).rejects.toThrow();
+
+    // Canvas returning null 2D context throws
+    const nullCtxCanvas = { width: 0, height: 0, getContext: () => null } as unknown as HTMLCanvasElement;
+    await expect(renderDeckSnapshotCanvas(deck, analytics, 10, nullCtxCanvas)).rejects.toThrow();
+
+    // Colorless commander draws 'C' fallback circle
+    const colorlessCanvas = createFakeCanvas2D();
+    await renderDeckSnapshotCanvas(deck, analytics, 10, colorlessCanvas.fakeCanvas);
+    expect(colorlessCanvas.fillTextCalls).toContain('C');
+
+    // downloadDeckSnapshotPng: toBlob + createObjectURL/revokeObjectURL path and toDataURL fallback
+    const clicked: Array<{ href: string; download: string }> = [];
+    const createObjectURL = vi.fn(() => 'blob:mock-url');
+    const revokeObjectURL = vi.fn();
+    let useBlob = true;
+    vi.stubGlobal('URL', { createObjectURL, revokeObjectURL });
+    vi.stubGlobal('window', {
+      setTimeout: (fn: () => void) => {
+        fn();
+        return 0;
+      },
+    });
+    vi.stubGlobal('document', {
+      createElement: vi.fn((tag: string) => {
+        if (tag === 'a') {
+          return {
+            href: '',
+            download: '',
+            click(this: { href: string; download: string }) {
+              clicked.push({ href: this.href, download: this.download });
+            },
+          };
+        }
+        const { fakeCanvas } = createFakeCanvas2D();
+        return Object.assign(fakeCanvas, {
+          toBlob: (cb: (b: Blob | null) => void) =>
+            cb(useBlob ? new Blob(['png'], { type: 'image/png' }) : null),
+          toDataURL: () => 'data:image/png;base64,AAAA',
+        });
+      }),
+    });
+
+    try {
+      useBlob = true;
+      const blobSummary = await downloadDeckSnapshotPng(deck, analytics, 10);
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-url');
+      expect(clicked.at(-1)).toEqual({ href: 'blob:mock-url', download: blobSummary.filename });
+
+      useBlob = false;
+      const dataUrlSummary = await downloadDeckSnapshotPng(deck, analytics, 10);
+      expect(clicked.at(-1)).toEqual({
+        href: 'data:image/png;base64,AAAA',
+        download: dataUrlSummary.filename,
+      });
     } finally {
       vi.unstubAllGlobals();
     }

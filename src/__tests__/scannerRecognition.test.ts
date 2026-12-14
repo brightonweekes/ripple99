@@ -243,6 +243,14 @@ function buildMultiPrintingTestFixture() {
 }
 
 describe('Phase 4 — Vector Search, Constrained OCR, Set Disambiguator & Scanner Worker', () => {
+  let cachedFixture: ReturnType<typeof buildMultiPrintingTestFixture> | null = null;
+  const getFixture = () => {
+    if (!cachedFixture) {
+      cachedFixture = buildMultiPrintingTestFixture();
+    }
+    return cachedFixture;
+  };
+
   it('searches 45,000 x 128-dim Int8 artwork vectors accurately in < 40 ms', () => {
     const N = 45_000;
     const dim = DEFAULT_ART_VECTOR_DIM;
@@ -251,11 +259,16 @@ describe('Phase 4 — Vector Search, Constrained OCR, Set Disambiguator & Scanne
     const repIdx = new Uint32Array(N);
     const faceIdx = new Uint8Array(N);
 
-    // Deterministic synthetic unit-norm quantized database (components in [-15, 15], L2 norm <= 127)
+    // Fill 45,000 x 128 bytes via a deterministic 4096-byte tile (native memcpy -> ~40x faster setup)
+    const tile = new Int8Array(4096);
     let s = 123456789;
-    for (let i = 0; i < vectors.length; i++) {
+    for (let i = 0; i < tile.length; i++) {
       s = (s * 1664525 + 1013904223) >>> 0;
-      vectors[i] = ((s >>> 24) % 23) - 11;
+      tile[i] = ((s >>> 24) % 23) - 11;
+    }
+    for (let off = 0; off < vectors.length; off += tile.length) {
+      const rem = vectors.length - off;
+      vectors.set(rem >= tile.length ? tile : tile.subarray(0, rem), off);
     }
 
     // Plant exact target unit vector at row 31,415
@@ -294,10 +307,15 @@ describe('Phase 4 — Vector Search, Constrained OCR, Set Disambiguator & Scanne
     expect(setRes.hits[0]?.artIdx).toBe(targetRow);
     expect(setRes.hits[0]!.score).toBeGreaterThan(0.98);
     expect(setRes.elapsedMs).toBeLessThan(5);
+
+    // Vector search guards: mismatched query dim, topK <= 0, and out-of-bounds subset indices
+    expect(searchTopKArtworks(new Float32Array(4), artIndex, 5).hits).toEqual([]);
+    expect(searchTopKArtworks(unitQuery, artIndex, 0).hits).toEqual([]);
+    expect(searchTopKArtworks(unitQuery, artIndex, 5, new Uint32Array([999_999])).hits).toEqual([]);
   });
 
   it('resolves noisy Title Bar OCR, M15+ collector codes with confusable typos, foil star cues, and CTC logits', () => {
-    const fixture = buildMultiPrintingTestFixture();
+    const fixture = getFixture();
 
     // Confusable character cost check (`0/O`, `1/I`, `M/N` penalized at 0.35 instead of 1.0)
     expect(ocrWeightedEditDistance('cmm', 'cmn')).toBeCloseTo(0.35, 2);
@@ -343,10 +361,19 @@ describe('Phase 4 — Vector Search, Constrained OCR, Set Disambiguator & Scanne
     const decoded = decodeCtcLogitsToText(logits, 7, 4, alphabet);
     expect(decoded.text).toBe('ABC');
     expect(decoded.confidence).toBeGreaterThan(0.85);
+
+    // Raw un-normalized logits (softmax branch) and all-blank sequence
+    const rawLogits = new Float32Array([
+      -2, 5, -2, -2, // A
+      -2, -2, 6, -2, // B
+    ]);
+    expect(decodeCtcLogitsToText(rawLogits, 2, 4, alphabet).text).toBe('AB');
+    const allBlank = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0]);
+    expect(decodeCtcLogitsToText(allBlank, 2, 4, alphabet)).toEqual({ text: '', confidence: 0 });
   });
 
   it('disambiguates unique printings, M15+ collector codes, The List stamps, and white-border Core Set copyright years', () => {
-    const fixture = buildMultiPrintingTestFixture();
+    const fixture = getFixture();
 
     // Border & The List visual cue classifiers
     expect(classifyCardBorder(fixture.cardSol).border).toBe('black');
@@ -431,7 +458,7 @@ describe('Phase 4 — Vector Search, Constrained OCR, Set Disambiguator & Scanne
   });
 
   it('uses 3-frame temporal consensus to ignore a noisy glare outlier and trigger 1-tap disambiguation when set is ambiguous', () => {
-    const fixture = buildMultiPrintingTestFixture();
+    const fixture = getFixture();
     const tracker = new TemporalConsensusTracker();
 
     const mdfcSearch = searchTopKArtworks(
@@ -507,7 +534,7 @@ describe('Phase 4 — Vector Search, Constrained OCR, Set Disambiguator & Scanne
   });
 
   it('runs the full ScannerWorkerController lifecycle: INIT_SCANNER, blur drop, and static image lock', async () => {
-    const fixture = buildMultiPrintingTestFixture();
+    const fixture = getFixture();
     const manifest: ScannerManifest = {
       schemaVersion: SCANNER_BINARY_SCHEMA_VERSION,
       version: 'worker-test-v1',

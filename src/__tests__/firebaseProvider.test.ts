@@ -246,7 +246,7 @@ function evaluateQuery(q: MockQuery | MockCollectionRef) {
   const entries: Array<{ id: string; path: string; data: StoredDoc }> = [];
 
   for (const [docPath, data] of mockState.docs.entries()) {
-    const slashIdx = docPath.indexOf('/');
+    const slashIdx = docPath.lastIndexOf('/');
     const colName = docPath.slice(0, slashIdx);
     const id = docPath.slice(slashIdx + 1);
     if (colName !== path) continue;
@@ -288,11 +288,14 @@ function evaluateQuery(q: MockQuery | MockCollectionRef) {
 }
 
 const firestoreMocks = vi.hoisted(() => ({
-  collection: vi.fn((_db: unknown, path: string) => ({ kind: 'collection', path }) as MockCollectionRef),
-  doc: vi.fn((_db: unknown, col: string, id: string) => ({
+  collection: vi.fn((_db: unknown, ...segments: string[]) => ({
+    kind: 'collection',
+    path: segments.join('/'),
+  }) as MockCollectionRef),
+  doc: vi.fn((_db: unknown, ...segments: string[]) => ({
     kind: 'doc',
-    path: `${col}/${id}`,
-    id,
+    path: segments.join('/'),
+    id: segments[segments.length - 1] ?? '',
   })),
   where: vi.fn((field: string, op: string, value: unknown) => ({
     kind: 'where',
@@ -1449,6 +1452,87 @@ describe('firebaseConfig & FirebaseCloudProvider', () => {
       expect(buildAuthContinueActionCodeSettings()).toEqual({
         url: 'http://localhost:5173/studio?authReturn=1',
       });
+    });
+
+    it('pushes and pulls collection headers and chunks, updates friendCatalogs.collections, and loads shared collections', async () => {
+      mockState.docs.set('profiles/uid-alice', {
+        uid: 'uid-alice',
+        handle: 'alice',
+        handleLower: 'alice',
+        displayName: 'Alice',
+        createdAt: '2026-11-01T00:00:00.000Z',
+        updatedAt: '2026-11-01T00:00:00.000Z',
+      });
+
+      const sampleCol = {
+        id: 'col-main',
+        ownerUid: 'uid-alice',
+        ownerHandle: 'alice',
+        name: 'EDH Binder',
+        kind: 'collection' as const,
+        countsAsOwned: true,
+        visibility: 'friends' as const,
+        sharedWithUids: [],
+        bucketCount: 8,
+        totalCards: 2,
+        uniqueItems: 1,
+        estimatedUsd: 40,
+        revision: 0,
+        deletedAt: null,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      };
+
+      const headerRes = await firebaseProvider.pushCollectionHeader(sampleCol, 0);
+      expect(headerRes.status).toBe('synced');
+      if (headerRes.status !== 'synced') throw new Error('Expected synced');
+      expect(headerRes.record.revision).toBe(1);
+
+      // Conflict on stale revision
+      const conflictHeader = await firebaseProvider.pushCollectionHeader(sampleCol, 0);
+      expect(conflictHeader.status).toBe('conflict');
+
+      // friendCatalogs/{uid}.collections updated cleanly
+      const friendCols = await firebaseProvider.getFriendCollections('uid-alice');
+      expect(friendCols.map((c) => c.id)).toEqual(['col-main']);
+
+      // Pull collections since
+      const pulledCols = await firebaseProvider.pullCollectionsSince('uid-alice', null);
+      expect(pulledCols.map((c) => c.id)).toEqual(['col-main']);
+
+      // Push & pull collection chunk
+      const chunkRes = await firebaseProvider.pushCollectionChunk(
+        {
+          collectionId: 'col-main',
+          ownerUid: 'uid-alice',
+          bucket: 0,
+          revision: 0,
+          updatedAt: '2026-12-01T00:00:00.000Z',
+          entries: {
+            'o:ora-sol:nonfoil': {
+              o: 'ora-sol',
+              f: 'nonfoil',
+              q: 2,
+              nm: 'Sol Ring',
+              cl: true,
+              p: 20,
+              u: '2026-12-01T00:00:00.000Z',
+            },
+          },
+        },
+        0,
+      );
+      expect(chunkRes.status).toBe('synced');
+
+      const pulledChunks = await firebaseProvider.pullCollectionChunksSince('col-main', null);
+      expect(pulledChunks).toHaveLength(1);
+      expect(pulledChunks[0]?.bucket).toBe(0);
+
+      // getSharedCollectionById returns header + chunks for active, null for missing
+      const shared = await firebaseProvider.getSharedCollectionById('col-main');
+      expect(shared?.collection.id).toBe('col-main');
+      expect(shared?.chunks).toHaveLength(1);
+      expect(await firebaseProvider.getSharedCollectionById('does-not-exist')).toBeNull();
     });
   });
 });

@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   cardDb,
   clearCardCatalogCache,
@@ -63,32 +63,28 @@ function makeSampleCard(id: string, name: string, isCommander = false): CompactC
 }
 
 describe('cardDb IndexedDB Sync Service', () => {
-  const createdDbs: MtgCardDatabase[] = [];
+  let sharedDb: MtgCardDatabase;
 
-  function createTestDb(suffix: string): MtgCardDatabase {
-    const db = new MtgCardDatabase(`mtg-test-${suffix}-${Math.random().toString(36).slice(2)}`);
-    createdDbs.push(db);
-    return db;
-  }
+  beforeAll(() => {
+    sharedDb = new MtgCardDatabase(`mtg-test-shared-${Math.random().toString(36).slice(2)}`);
+  });
 
-  afterEach(async () => {
-    while (createdDbs.length > 0) {
-      const db = createdDbs.pop()!;
-      db.close();
-      await db.delete();
-    }
+  beforeEach(async () => {
+    await Promise.all([sharedDb.catalogSnapshots.clear(), sharedDb.meta.clear()]);
+  });
+
+  afterAll(async () => {
+    sharedDb.close();
+    await sharedDb.delete();
   });
 
   it('uses ripple99 as the default IndexedDB database name', () => {
     expect(DEFAULT_CARD_DB_NAME).toBe('ripple99');
     expect(cardDb.name).toBe('ripple99');
-    const defaultDb = new MtgCardDatabase();
-    createdDbs.push(defaultDb);
-    expect(defaultDb.name).toBe('ripple99');
   });
 
   it('downloads catalog on cold start and reads from IndexedDB cache in <100ms on repeat visit', async () => {
-    const db = createTestDb('cold-warm');
+    const db = sharedDb;
     const sampleCards = [
       makeSampleCard('1', 'Sol Ring'),
       makeSampleCard('2', 'Korvold, Fae-Cursed King', true),
@@ -139,7 +135,7 @@ describe('cardDb IndexedDB Sync Service', () => {
   });
 
   it('invalidates cache and downloads new catalog when manifest.version changes', async () => {
-    const db = createTestDb('version-bump');
+    const db = sharedDb;
     const cardsV1 = [makeSampleCard('1', 'Sol Ring')];
     const cardsV2 = [makeSampleCard('1', 'Sol Ring'), makeSampleCard('2', 'Arcane Signet')];
 
@@ -180,7 +176,7 @@ describe('cardDb IndexedDB Sync Service', () => {
   });
 
   it('supports forceRefresh and clearCardCatalogCache', async () => {
-    const db = createTestDb('force-refresh');
+    const db = sharedDb;
     const cards = [makeSampleCard('1', 'Sol Ring')];
     const manifest = makeManifest('v1', cards);
 
@@ -208,7 +204,7 @@ describe('cardDb IndexedDB Sync Service', () => {
   });
 
   it('falls back to cached IndexedDB snapshot when offline, and throws if uncached', async () => {
-    const db = createTestDb('offline-fallback');
+    const db = sharedDb;
     const cards = [makeSampleCard('1', 'Sol Ring')];
     const manifest = makeManifest('v1', cards);
 
@@ -234,17 +230,41 @@ describe('cardDb IndexedDB Sync Service', () => {
     expect(offlineResult.cards).toHaveLength(1);
     expect(offlineResult.manifest.version).toBe('v1');
 
-    const emptyDb = createTestDb('offline-empty');
+    // Offline fallback without db.meta uses buildFallbackManifest cleanly
+    await db.meta.clear();
+    const noMetaOffline = await syncCardCatalog({
+      db,
+      fetchImpl: offlineFetch as unknown as typeof fetch,
+    });
+    expect(noMetaOffline.fromCache).toBe(true);
+    expect(noMetaOffline.manifest.version).toBe('v1');
+    expect(noMetaOffline.manifest.totalCards).toBe(1);
+
+    // Non-2xx manifest response falls back to cache when present, and throws when uncached
+    const http500Fetch = vi.fn(async () => new Response('Server error', { status: 500 }));
+    const http500Fallback = await syncCardCatalog({
+      db,
+      fetchImpl: http500Fetch as unknown as typeof fetch,
+    });
+    expect(http500Fallback.fromCache).toBe(true);
+
+    await clearCardCatalogCache(db);
     await expect(
       syncCardCatalog({
-        db: emptyDb,
+        db,
         fetchImpl: offlineFetch as unknown as typeof fetch,
       }),
     ).rejects.toThrow(/network offline/i);
+    await expect(
+      syncCardCatalog({
+        db,
+        fetchImpl: http500Fetch as unknown as typeof fetch,
+      }),
+    ).rejects.toThrow(/500/);
   });
 
   it('hydrates slimmed disk cards (restoring omitted imageSmall on card and DFC faces)', async () => {
-    const db = createTestDb('slim-hydrate');
+    const db = sharedDb;
     const esika: CompactCard = {
       ...makeSampleCard('esika-1', 'Esika, God of the Tree // The Prismatic Bridge', true),
       imageNormal: 'https://cards.scryfall.io/normal/front/a/b/esika.jpg',
@@ -304,7 +324,7 @@ describe('cardDb IndexedDB Sync Service', () => {
   });
 
   it('falls back immediately to cached snapshot when manifest check exceeds manifestTimeoutMs', async () => {
-    const db = createTestDb('manifest-timeout');
+    const db = sharedDb;
     const cachedCard: CompactCard = {
       ...makeSampleCard('timeout-1', 'Sol Ring'),
       rEn: 0,
@@ -332,7 +352,7 @@ describe('cardDb IndexedDB Sync Service', () => {
     const res = await syncCardCatalog({
       db,
       fetchImpl: hangingFetch as unknown as typeof fetch,
-      manifestTimeoutMs: 25,
+      manifestTimeoutMs: 5,
     });
     const elapsed = performance.now() - t0;
 
@@ -344,7 +364,7 @@ describe('cardDb IndexedDB Sync Service', () => {
   });
 
   it('skips manifest fetch when navigator.onLine is false and valid cache exists without custom fetchImpl', async () => {
-    const db = createTestDb('navigator-offline');
+    const db = sharedDb;
     const cachedCard: CompactCard = {
       ...makeSampleCard('offline-1', 'Arcane Signet'),
       rEn: 0,
@@ -384,8 +404,8 @@ describe('cardDb IndexedDB Sync Service', () => {
     }
   });
 
-  it('hydrates legacy cached snapshots missing imageSmall or precomputed Ripple masks', async () => {
-    const db = createTestDb('legacy-hydration');
+  it('hydrates legacy cached snapshots missing imageSmall or precomputed Ripple masks, recovers empty cache, and streams progress', async () => {
+    const db = sharedDb;
     const legacyCard = {
       ...makeSampleCard('legacy-1', 'Command Tower'),
     } as Record<string, unknown>;
@@ -410,5 +430,56 @@ describe('cardDb IndexedDB Sync Service', () => {
     expect(res.cards[0]!.rEn).toBe(0);
     expect(res.cards[0]!.rPay).toBe(0);
     expect(res.cards[0]!.rFlg).toBe(0);
+
+    // Empty cached snapshot (0 cards) is treated as invalid and re-downloaded; trailing slash on baseUrl normalized
+    await db.catalogSnapshots.put({
+      id: SNAPSHOT_KEY,
+      version: 'v-legacy-1',
+      savedAt: '2026-11-14T00:00:00.000Z',
+      cards: [],
+    });
+    const payloadStr = JSON.stringify([makeSampleCard('fresh-1', 'Sol Ring')]);
+    const payloadBytes = new TextEncoder().encode(payloadStr);
+    const streamFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/data/manifest.json')) {
+        return new Response(JSON.stringify(manifest), { status: 200 });
+      }
+      // Multi-chunk ReadableStream with Content-Length header
+      const half = Math.floor(payloadBytes.length / 2);
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(payloadBytes.subarray(0, half));
+          controller.enqueue(payloadBytes.subarray(half));
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'Content-Length': String(payloadBytes.length) },
+      });
+    });
+    const progressPercents: number[] = [];
+    const recovered = await syncCardCatalog({
+      db,
+      baseUrl: '/custom-base/',
+      fetchImpl: streamFetch as unknown as typeof fetch,
+      onProgress: (p) => progressPercents.push(p.progressPercent),
+    });
+    expect(recovered.fromCache).toBe(false);
+    expect(recovered.cards).toHaveLength(1);
+    expect(String(streamFetch.mock.calls[0]![0])).toBe('/custom-base/data/manifest.json');
+    expect(progressPercents.some((pct) => pct > 0)).toBe(true);
+
+    // Non-2xx cards.min.json response after manifest version bump throws
+    const badCardsFetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/data/manifest.json')) {
+        return new Response(JSON.stringify(makeManifest('v-broken-cards', [makeSampleCard('1', 'X')])), { status: 200 });
+      }
+      return new Response('Bad Gateway', { status: 502 });
+    });
+    await expect(
+      syncCardCatalog({ db, fetchImpl: badCardsFetch as unknown as typeof fetch }),
+    ).rejects.toThrow(/502/);
   });
 });

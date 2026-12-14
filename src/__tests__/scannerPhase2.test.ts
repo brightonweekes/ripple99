@@ -419,11 +419,11 @@ describe('Phase 2 — Dexie v3 Schema, Lazy Scanner Asset Sync & Live Scryfall P
     const [singleA, singleB] = await Promise.all([
       client.getPrintingDetails(
         { scryfallId: scryfallId1, oracleId, setCode: 'cmm', collectorNumber: '690★' },
-        { db, fetchImpl: mockFetch, minIntervalMs: 100 },
+        { db, fetchImpl: mockFetch, minIntervalMs: 15 },
       ),
       client.getPrintingDetails(
         { scryfallId: scryfallId1, oracleId, setCode: 'cmm', collectorNumber: '690★' },
-        { db, fetchImpl: mockFetch, minIntervalMs: 100 },
+        { db, fetchImpl: mockFetch, minIntervalMs: 15 },
       ),
     ]);
     expect(callUrls).toHaveLength(1);
@@ -434,10 +434,10 @@ describe('Phase 2 — Dexie v3 Schema, Lazy Scanner Asset Sync & Live Scryfall P
     expect(getDefaultFinishForPrinting(singleA!)).toBe('nonfoil');
     expect(selectPriceForFinish(singleA!.prices, 'foil')).toBe(31.25);
 
-    // 2. Full oracle printing list paginates across 2 pages & respects >= 100ms polite delay
+    // 2. Full oracle printing list paginates across 2 pages & respects polite rate-limit spacing
     const [allA, allB] = await Promise.all([
-      client.getAllPrintingsForOracle(oracleId, { db, fetchImpl: mockFetch, minIntervalMs: 100 }),
-      client.getAllPrintingsForOracle(oracleId, { db, fetchImpl: mockFetch, minIntervalMs: 100 }),
+      client.getAllPrintingsForOracle(oracleId, { db, fetchImpl: mockFetch, minIntervalMs: 15 }),
+      client.getAllPrintingsForOracle(oracleId, { db, fetchImpl: mockFetch, minIntervalMs: 15 }),
     ]);
     expect(allA).toHaveLength(2);
     expect(allB).toHaveLength(2);
@@ -445,8 +445,12 @@ describe('Phase 2 — Dexie v3 Schema, Lazy Scanner Asset Sync & Live Scryfall P
 
     // Verify polite spacing between every consecutive live Scryfall call
     for (let i = 1; i < callTimestamps.length; i++) {
-      expect(callTimestamps[i]! - callTimestamps[i - 1]!).toBeGreaterThanOrEqual(85);
+      expect(callTimestamps[i]! - callTimestamps[i - 1]!).toBeGreaterThanOrEqual(10);
     }
+
+    // Empty oracleId returns [] with 0 calls; empty target returns null
+    expect(await client.getAllPrintingsForOracle('', { db, fetchImpl: mockFetch })).toEqual([]);
+    expect(await client.getPrintingDetails({}, { db, fetchImpl: mockFetch })).toBeNull();
 
     // 3. Subsequent calls within 24h hit IndexedDB cache (0 network calls!)
     const cachedAll = await client.getAllPrintingsForOracle(oracleId, {
@@ -517,6 +521,14 @@ describe('Phase 2 — Dexie v3 Schema, Lazy Scanner Asset Sync & Live Scryfall P
     const foilCol = colRows.find((c) => c.finish === 'foil');
     expect(foilCol?.setCode).toBe('cmm');
     expect(foilCol?.foilQuantity).toBe(1);
+
+    // Positive quantity update & etched finish + unpriced summary edge cases
+    await updateScanHistoryQuantity(history[1]!.id, 5, db);
+    const updatedHist = await listScanHistory(db);
+    expect(updatedHist.find((h) => h.id === history[1]!.id)?.quantity).toBe(5);
+    expect(
+      summarizeScanHistory([{ ...history[0]!, priceUsd: null, quantity: 2 }]),
+    ).toEqual({ totalCards: 2, uniquePrintings: 1, totalUsd: 0, unpricedCount: 2 });
 
     // Adjusting quantity to 0 removes the entry
     await updateScanHistoryQuantity(history[0]!.id, 0, db);

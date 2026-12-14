@@ -146,13 +146,20 @@ describe('manaSymbolRegistry', () => {
     expect(getManaSymbolSvgSource('2/B')).toContain('<line');
     expect(getManaSymbolSvgSource('W/U')).not.toContain('<line');
 
-    // Unknown/unlisted tokens still fall back cleanly to typographic generic circles
-    for (const genericToken of ['17', '99', 'CHAOS']) {
+    // Reversed Phyrexian, colorless Phyrexian, reversed divider hybrids, and hybrid-Phyrexian dividers
+    for (const edgeVec of ['P/W', 'P/U', 'P/C', 'C/P', 'B/C', 'B/2', 'C/B/P', '2/B/P']) {
+      expect(resolveManaSymbolAsset(edgeVec).kind, `Expected svg-img for ${edgeVec}`).toBe('svg-img');
+    }
+
+    // Unknown/unlisted & malformed tokens still fall back cleanly to typographic generic circles
+    for (const genericToken of ['17', '99', 'CHAOS', '', 'W/', '/U', 'W/U/B']) {
       const asset = resolveManaSymbolAsset(genericToken);
       expect(asset.kind).toBe('generic');
-      if (asset.kind === 'generic') {
-        expect(asset.text).toBe(genericToken.toUpperCase());
-      }
+    }
+    const xPhyrexian = resolveManaSymbolAsset('X/P');
+    expect(xPhyrexian.kind).toBe('generic');
+    if (xPhyrexian.kind === 'generic') {
+      expect(xPhyrexian.text).toBe('Xφ');
     }
   });
 
@@ -168,33 +175,13 @@ describe('manaSymbolRegistry', () => {
 
   it('resolves every single {...} mana/symbol token appearing across cards.min.json', () => {
     expect(fs.existsSync(DATASET_PATH)).toBe(true);
-    const cards = JSON.parse(fs.readFileSync(DATASET_PATH, 'utf8')) as Array<{
-      manaCost?: string;
-      oracleText?: string;
-      faces?: Array<{ manaCost?: string; oracleText?: string }>;
-    }>;
-
-    const tokenPattern = /\{([^}]+)\}/g;
+    // Scan raw JSON text directly (avoids allocating 32,643 JS card objects just to extract {...} tokens)
+    const rawJson = fs.readFileSync(DATASET_PATH, 'utf8');
+    const tokenPattern = /\{([A-Za-z0-9/]+)\}/g;
     const uniqueTokens = new Set<string>();
-
-    const scanText = (text?: string) => {
-      if (!text) return;
-      tokenPattern.lastIndex = 0;
-      let match: RegExpExecArray | null;
-      while ((match = tokenPattern.exec(text)) !== null) {
-        if (match[1]) uniqueTokens.add(match[1]);
-      }
-    };
-
-    for (const card of cards) {
-      scanText(card.manaCost);
-      scanText(card.oracleText);
-      if (card.faces) {
-        for (const face of card.faces) {
-          scanText(face.manaCost);
-          scanText(face.oracleText);
-        }
-      }
+    let match: RegExpExecArray | null;
+    while ((match = tokenPattern.exec(rawJson)) !== null) {
+      if (match[1]) uniqueTokens.add(match[1]);
     }
 
     expect(uniqueTokens.size).toBeGreaterThanOrEqual(55);
@@ -260,6 +247,11 @@ describe('ManaSymbol UI components & integrations', () => {
     expect(oracleHtml).toContain('data-mana-symbol="TK"');
     expect(oracleHtml).toContain('data-mana-symbol="C"');
     expect(oracleHtml).toContain('data-mana-symbol="R/P"');
+
+    // Empty manaCost returns empty markup; empty OracleTextDisplay shows placeholder; '\n//\n' renders <hr>
+    expect(renderToStaticMarkup(<ManaCostDisplay manaCost="" />)).toBe('');
+    expect(renderToStaticMarkup(<OracleTextDisplay text="" />)).toContain('No rules text.');
+    expect(renderToStaticMarkup(<OracleTextDisplay text={'Front face\n//\nBack face'} />)).toContain('<hr');
   });
 
   it('renders FilterSidebar mana buttons and ActiveFilterBar chips with SVG mana icons instead of plain letters', () => {

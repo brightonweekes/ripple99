@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { ActiveFilterBar } from '../components/ActiveFilterBar.js';
 import { ScannerResultPanel } from '../components/CardScannerModal.js';
+import { CollectionImportExportModal } from '../components/CollectionImportExportModal.js';
 import { CollectionsWorkspace } from '../components/CollectionsWorkspace.js';
 import { CommandersICanBuildModal } from '../components/CommandersICanBuildModal.js';
 import { FilterSidebar } from '../components/FilterSidebar.js';
@@ -302,5 +303,94 @@ describe('Collections UI SSR & Integration Rendering', () => {
     expect(analyzerHtml).toContain('Commanders I Can Build');
     expect(analyzerHtml).toContain('Commanders I Own');
     expect(analyzerHtml).toContain('Discover New Commanders');
+
+    // CollectionImportExportModal states: closed, import, export, and share (unconfigured & verified public)
+    expect(
+      renderToStaticMarkup(
+        <CollectionImportExportModal
+          open={false}
+          initialTab="import"
+          collection={SAMPLE_COLLECTION}
+          items={SAMPLE_ITEMS}
+          resolveCardsByNames={vi.fn(async () => ({}))}
+          onImportItems={vi.fn(async () => 0)}
+          onClose={vi.fn()}
+        />,
+      ),
+    ).toBe('');
+
+    const exportModalHtml = renderToStaticMarkup(
+      <CollectionImportExportModal
+        open={true}
+        initialTab="export"
+        collection={SAMPLE_COLLECTION}
+        items={SAMPLE_ITEMS}
+        resolveCardsByNames={vi.fn(async () => ({}))}
+        onImportItems={vi.fn(async () => 0)}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(exportModalHtml).toContain('Rhystic Study');
+    expect(exportModalHtml).toContain('Sol Ring');
+
+    const shareUnconfigHtml = renderToStaticMarkup(
+      <CollectionImportExportModal
+        open={true}
+        initialTab="share"
+        collection={SAMPLE_COLLECTION}
+        items={SAMPLE_ITEMS}
+        isCloudConfigured={false}
+        resolveCardsByNames={vi.fn(async () => ({}))}
+        onImportItems={vi.fn(async () => 0)}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(shareUnconfigHtml).toContain('Share');
+
+    const wishlistHtml = renderToStaticMarkup(
+      <CollectionsWorkspace
+        collections={[SAMPLE_COLLECTION, SAMPLE_WISHLIST]}
+        activeCollectionId={SAMPLE_WISHLIST.id}
+        activeCollection={SAMPLE_WISHLIST}
+        activeItems={[]}
+        allOwnedSummary={{
+          totalCards: 3,
+          uniqueItems: 2,
+          estimatedUsd: 118.5,
+          unpricedCount: 0,
+          lastPriceUpdatedAt: null,
+        }}
+        isLoading={false}
+        isRefreshingPrices={false}
+        priceRefreshProgress={null}
+        priceRefreshError="Scryfall rate limited"
+        onSelectCollection={vi.fn()}
+        onCreateCollection={vi.fn(async () => SAMPLE_COLLECTION)}
+        onUpdateCollection={vi.fn(async () => SAMPLE_COLLECTION)}
+        onDeleteCollection={vi.fn(async () => {})}
+        onAddCompactCard={vi.fn(async () => {})}
+        onBatchImportItems={vi.fn(async () => 0)}
+        onSetItemQuantity={vi.fn(async () => {})}
+        onEditItem={vi.fn(async () => {})}
+        onMoveOrCopyItem={vi.fn(async () => 0)}
+        onRefreshPrices={vi.fn(async () => {})}
+        onOpenScannerForCollection={vi.fn()}
+        onOpenCommandersAnalyzer={vi.fn()}
+        onFilterCatalogByCollection={vi.fn()}
+        runOneOffSearch={vi.fn(async () => ({
+          requestId: 1,
+          matches: [],
+          totalMatches: 0,
+          page: 1,
+          pageSize: 8,
+          totalPages: 1,
+          executionTimeMs: 1,
+        }))}
+        resolveCardsByNames={vi.fn(async () => ({}))}
+        resolveCardsByIds={vi.fn(async () => ({}))}
+      />,
+    );
+    expect(wishlistHtml).toContain('Excluded from Owned');
+    expect(wishlistHtml).toContain('Scryfall rate limited');
   });
 });

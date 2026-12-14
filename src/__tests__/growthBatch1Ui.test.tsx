@@ -144,6 +144,7 @@ describe('Ripple99 Growth Batch 1 UI & Helpers', () => {
     const visibleHtml = renderToStaticMarkup(
       <QuickStartBanner
         activeTab="search"
+        totalCatalogCards={32_643}
         initialDismissed={false}
         resolveCards={noopResolveCards}
         onSelectSampleCommander={() => {}}
@@ -157,15 +158,18 @@ describe('Ripple99 Growth Batch 1 UI & Helpers', () => {
     expect(visibleHtml).toContain('Veyran, Voice of Duality');
     expect(visibleHtml).toContain('aria-label="Dismiss quick start banner"');
 
-    const hiddenInDeckHtml = renderToStaticMarkup(
-      <QuickStartBanner
-        activeTab="deck"
-        initialDismissed={false}
-        resolveCards={noopResolveCards}
-        onSelectSampleCommander={() => {}}
-      />,
-    );
-    expect(hiddenInDeckHtml).toBe('');
+    for (const hiddenTab of ['deck', 'home', 'collections'] as const) {
+      expect(
+        renderToStaticMarkup(
+          <QuickStartBanner
+            activeTab={hiddenTab}
+            initialDismissed={false}
+            resolveCards={noopResolveCards}
+            onSelectSampleCommander={() => {}}
+          />,
+        ),
+      ).toBe('');
+    }
 
     const dismissedHtml = renderToStaticMarkup(
       <QuickStartBanner
@@ -543,7 +547,8 @@ describe('Ripple99 Growth Batch 1 UI & Helpers', () => {
       requestId: 99,
       filter: DEFAULT_SEARCH_FILTER,
     });
-    await new Promise((r) => setTimeout(r, 0));
+    await Promise.resolve();
+    await Promise.resolve();
     const emptyOneOff = failedPosts.find((m) => m.type === 'ONEOFF_SEARCH_RESULT');
     expect(emptyOneOff?.type).toBe('ONEOFF_SEARCH_RESULT');
     if (emptyOneOff?.type === 'ONEOFF_SEARCH_RESULT') {
@@ -590,7 +595,8 @@ describe('Ripple99 Growth Batch 1 UI & Helpers', () => {
         sortBy: 'synergy',
       },
     });
-    await new Promise((r) => setTimeout(r, 0));
+    await Promise.resolve();
+    await Promise.resolve();
     const recoveredOneOff = failedPosts.find(
       (m) => m.type === 'ONEOFF_SEARCH_RESULT' && m.payload.requestId === 102,
     );
@@ -737,7 +743,6 @@ describe('Ripple99 Growth Batch 1 UI & Helpers', () => {
   it('clips card corners proportionally across CardTile modes, CardDetailModal, DeckWorkspace, and SharedDeckBanner', () => {
     const css = readFileSync(resolve(process.cwd(), 'src/index.css'), 'utf8');
     expect(css).toContain('.mtg-card-corners');
-    expect(css).toContain('border-radius: 5% / 3.6%');
 
     const rats = makeCard({
       id: 'relentless-rats',

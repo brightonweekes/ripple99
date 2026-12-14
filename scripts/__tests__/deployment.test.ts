@@ -56,34 +56,53 @@ function makeCompactCard(overrides: Partial<CompactCard> = {}): CompactCard {
 }
 
 describe('Milestone 5 deployment readiness & Cloudflare Pages compliance', () => {
+  let cachedDiskData: {
+    fileSize: number;
+    rawBytes: Buffer;
+    manifest: DataManifest;
+    diskCards: SerializedCompactCard[];
+  } | null = null;
+
+  const getDiskData = () => {
+    if (!cachedDiskData) {
+      const fileSize = Number(statSync(CARDS_PATH).size);
+      const rawBytes = readFileSync(CARDS_PATH);
+      const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8')) as DataManifest;
+      const diskCards = JSON.parse(rawBytes.toString('utf8')) as SerializedCompactCard[];
+      cachedDiskData = { fileSize, rawBytes, manifest, diskCards };
+    }
+    return cachedDiskData;
+  };
+
   it('keeps public/data/cards.min.json strictly under Cloudflare Pages 25 MiB limit with >= 2 MiB headroom', () => {
     expect(existsSync(CARDS_PATH)).toBe(true);
     expect(existsSync(MANIFEST_PATH)).toBe(true);
 
-    const fileStats = statSync(CARDS_PATH);
-    expect(fileStats.size).toBeGreaterThan(10 * 1024 * 1024);
-    expect(fileStats.size).toBeLessThan(MAX_CLOUDFLARE_ASSET_BYTES);
+    const { fileSize, rawBytes, manifest, diskCards } = getDiskData();
+    expect(fileSize).toBeGreaterThan(10 * 1024 * 1024);
+    expect(fileSize).toBeLessThan(MAX_CLOUDFLARE_ASSET_BYTES);
 
-    const headroomBytes = MAX_CLOUDFLARE_ASSET_BYTES - fileStats.size;
+    const headroomBytes = MAX_CLOUDFLARE_ASSET_BYTES - fileSize;
     expect(headroomBytes).toBeGreaterThan(2 * 1024 * 1024);
 
-    const rawBytes = readFileSync(CARDS_PATH);
     const actualSha = createHash('sha256').update(rawBytes).digest('hex').slice(0, 16);
-    const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8')) as DataManifest;
-    const diskCards = JSON.parse(rawBytes.toString('utf8')) as SerializedCompactCard[];
 
-    expect(manifest.rawSizeBytes).toBe(fileStats.size);
+    expect(manifest.rawSizeBytes).toBe(fileSize);
     expect(manifest.version).toBe(actualSha);
     expect(manifest.totalCards).toBe(diskCards.length);
     expect(diskCards.length).toBeGreaterThanOrEqual(32_000);
 
     // Ensure disk compaction removed all artCrop and derivable imageSmall duplicates
+    const violations: string[] = [];
     for (const card of diskCards) {
-      expect((card as Partial<CompactCard>).artCrop).toBeUndefined();
-      if (card.imageNormal) {
-        expect(card.imageSmall).not.toBe(deriveSmallImageUrl(card.imageNormal));
+      if ((card as Partial<CompactCard>).artCrop !== undefined) {
+        violations.push(`${card.id}: unexpected artCrop`);
+      }
+      if (card.imageNormal && card.imageSmall === deriveSmallImageUrl(card.imageNormal)) {
+        violations.push(`${card.id}: derivable imageSmall not stripped`);
       }
     }
+    expect(violations).toEqual([]);
   });
 
   it('compacts and re-hydrates single-face, custom-thumbnail, empty-image, and multi-face cards losslessly', () => {
@@ -144,6 +163,25 @@ describe('Milestone 5 deployment readiness & Cloudflare Pages compliance', () =>
     // Card with empty imageNormal hydrates cleanly with empty imageSmall
     const blankImg = compactCardForDisk(makeCompactCard({ imageNormal: '', imageSmall: '' }));
     expect(hydrateCompactCard(blankImg).imageSmall).toBe('');
+
+    // Zero ripple bitmasks are omitted on disk and restored to 0 on hydration; non-zero masks survive
+    const zeroRipple = compactCardForDisk(makeCompactCard({ rEn: 0, rPay: 0, rFlg: 0 }));
+    expect(zeroRipple.rEn).toBeUndefined();
+    expect(zeroRipple.rPay).toBeUndefined();
+    expect(zeroRipple.rFlg).toBeUndefined();
+    const hydratedZeroRipple = hydrateCompactCard(zeroRipple);
+    expect(hydratedZeroRipple.rEn).toBe(0);
+    expect(hydratedZeroRipple.rPay).toBe(0);
+    expect(hydratedZeroRipple.rFlg).toBe(0);
+
+    const activeRipple = compactCardForDisk(makeCompactCard({ rEn: 5, rPay: 12, rFlg: 3 }));
+    expect(activeRipple.rEn).toBe(5);
+    expect(activeRipple.rPay).toBe(12);
+    expect(activeRipple.rFlg).toBe(3);
+    const hydratedActiveRipple = hydrateCompactCard(activeRipple);
+    expect(hydratedActiveRipple.rEn).toBe(5);
+    expect(hydratedActiveRipple.rPay).toBe(12);
+    expect(hydratedActiveRipple.rFlg).toBe(3);
   });
 
   it('resolves manifest timestamps idempotently when SHA-256 version is unchanged', () => {
@@ -253,10 +291,7 @@ describe('Milestone 5 deployment readiness & Cloudflare Pages compliance', () =>
     expect(ogStats.size).toBeLessThan(2 * 1024 * 1024);
 
     const ogIndex = JSON.parse(readFileSync(COMMANDERS_OG_PATH, 'utf8')) as CommandersOgIndex;
-    const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8')) as DataManifest;
-    const diskCards = JSON.parse(
-      readFileSync(CARDS_PATH, 'utf8'),
-    ) as SerializedCompactCard[];
+    const { manifest, diskCards } = getDiskData();
 
     expect(Array.isArray(ogIndex.rows)).toBe(true);
     expect(ogIndex.rows.length).toBeGreaterThan(3_000);
@@ -264,11 +299,13 @@ describe('Milestone 5 deployment readiness & Cloudflare Pages compliance', () =>
     expect(Object.keys(ogIndex.byOracleId).length).toBeGreaterThan(3_000);
 
     // Strip prefix verification on raw rows
+    const prefixViolations: string[] = [];
     for (const row of ogIndex.rows) {
-      if (row[2]) {
-        expect(row[2].startsWith(SCRYFALL_IMAGE_PREFIX)).toBe(false);
+      if (row[2] && row[2].startsWith(SCRYFALL_IMAGE_PREFIX)) {
+        prefixViolations.push(row[0]);
       }
     }
+    expect(prefixViolations).toEqual([]);
 
     const atraxa = diskCards.find(
       (c) => c.isCommanderEligible && c.name === "Atraxa, Praetors' Voice",
@@ -287,6 +324,24 @@ describe('Milestone 5 deployment readiness & Cloudflare Pages compliance', () =>
     expect(byIdEntry!.imageUrl).toBe(atraxa!.imageNormal);
 
     expect(resolveCommanderOgEntry(ogIndex, 'non-existent-id')).toBeNull();
+    expect(resolveCommanderOgEntry(null, atraxa!.id)).toBeNull();
+    expect(resolveCommanderOgEntry(undefined, atraxa!.id)).toBeNull();
+    // Out-of-bounds / invalid row index & colorless empty row[1] -> 'C' & fallback imagePrefix
+    const syntheticIndex: CommandersOgIndex = {
+      version: 1,
+      imagePrefix: '',
+      rows: [['Kozilek', '', 'normal/front/k.jpg']],
+      byId: { koz: 0, oob: 99, neg: -1, frac: 0.5 },
+      byOracleId: {},
+    };
+    expect(resolveCommanderOgEntry(syntheticIndex, 'oob')).toBeNull();
+    expect(resolveCommanderOgEntry(syntheticIndex, 'neg')).toBeNull();
+    expect(resolveCommanderOgEntry(syntheticIndex, 'frac')).toBeNull();
+    expect(resolveCommanderOgEntry(syntheticIndex, 'koz')).toEqual({
+      name: 'Kozilek',
+      colorIdentity: 'C',
+      imageUrl: `${SCRYFALL_IMAGE_PREFIX}normal/front/k.jpg`,
+    });
   });
 
   it('writes commanders-og.json from buildCardIndex() and recreates it if missing when version is unchanged', async () => {
@@ -363,10 +418,16 @@ describe('Milestone 5 deployment readiness & Cloudflare Pages compliance', () =>
       );
 
       const firstManifest = await buildCardIndex({ offline: true, cacheDir, outputDir });
+      const cardsOutPath = path.join(outputDir, 'cards.min.json');
+      const manifestOutPath = path.join(outputDir, 'manifest.json');
       const ogOutPath = path.join(outputDir, 'commanders-og.json');
-      expect(existsSync(path.join(outputDir, 'cards.min.json'))).toBe(true);
-      expect(existsSync(path.join(outputDir, 'manifest.json'))).toBe(true);
+      expect(existsSync(cardsOutPath)).toBe(true);
+      expect(existsSync(manifestOutPath)).toBe(true);
       expect(existsSync(ogOutPath)).toBe(true);
+
+      // Cards are sorted by edhrecRank ascending (Sol Ring rank 1 before Test Commander rank 10)
+      const builtCards = JSON.parse(readFileSync(cardsOutPath, 'utf8')) as SerializedCompactCard[];
+      expect(builtCards.map((c) => c.name)).toEqual(['Sol Ring', 'Test Commander']);
 
       const ogParsed = JSON.parse(readFileSync(ogOutPath, 'utf8')) as CommandersOgIndex;
       expect(resolveCommanderOgEntry(ogParsed, '11111111-1111-4111-8111-111111111111')).toEqual({
@@ -384,6 +445,16 @@ describe('Milestone 5 deployment readiness & Cloudflare Pages compliance', () =>
       expect(secondManifest.version).toBe(firstManifest.version);
       expect(secondManifest.generatedAt).toBe(firstManifest.generatedAt);
       expect(existsSync(ogOutPath)).toBe(true);
+
+      // Corrupt manifest.json recovers cleanly on rebuild
+      writeFileSync(manifestOutPath, '{corrupt json', 'utf8');
+      const recovered = await buildCardIndex({ offline: true, cacheDir, outputDir });
+      expect(recovered.version).toBe(firstManifest.version);
+
+      // Missing cards.min.json with intact manifest still rewrites catalog
+      unlinkSync(cardsOutPath);
+      await buildCardIndex({ offline: true, cacheDir, outputDir });
+      expect(existsSync(cardsOutPath)).toBe(true);
     } finally {
       rmSync(tempRoot, { recursive: true, force: true });
     }

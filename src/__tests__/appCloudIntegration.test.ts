@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseCloudUrlIntents } from '../cloud/validation.js';
 import { MtgCardDatabase, type SavedDeckRecord } from '../db/cardDb.js';
 import {
@@ -265,19 +265,32 @@ const ALICE_PROFILE: UserProfile = {
 };
 
 describe('App Cloud Sync Integration', () => {
-  const createdDbs: MtgCardDatabase[] = [];
+  let sharedDb: MtgCardDatabase;
   const controllers: CloudSyncController[] = [];
 
-  function createTestDb(suffix: string): MtgCardDatabase {
-    const db = new MtgCardDatabase(
-      `mtg-app-cloud-int-${suffix}-${Math.random().toString(36).slice(2)}`,
+  beforeAll(() => {
+    sharedDb = new MtgCardDatabase(
+      `mtg-app-cloud-shared-${Math.random().toString(36).slice(2)}`,
     );
-    createdDbs.push(db);
-    return db;
+  });
+
+  function createTestDb(_suffix: string): MtgCardDatabase {
+    return sharedDb;
   }
 
+  beforeEach(async () => {
+    await Promise.all([
+      sharedDb.decks.clear(),
+      sharedDb.cardlists.clear(),
+      sharedDb.collections.clear(),
+      sharedDb.collectionItems.clear(),
+      sharedDb.collectionChunkState.clear(),
+      sharedDb.syncMeta.clear(),
+    ]);
+  });
+
   async function flushAsyncWork(): Promise<void> {
-    for (let i = 0; i < 40; i += 1) {
+    for (let i = 0; i < 10; i += 1) {
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
   }
@@ -289,10 +302,11 @@ describe('App Cloud Sync Integration', () => {
     for (const controller of controllers.splice(0)) {
       controller.dispose();
     }
-    for (const db of createdDbs.splice(0)) {
-      db.close();
-      await db.delete();
-    }
+  });
+
+  afterAll(async () => {
+    sharedDb.close();
+    await sharedDb.delete();
   });
 
   it('batches rapid deck edits into one cloud push after 4s trailing debounce and flushes immediately on hidden visibility / pagehide', async () => {
@@ -596,13 +610,7 @@ describe('App Cloud Sync Integration', () => {
     expect(provider.pushDeckCalls.some((c) => c.id === 'deck-local-1')).toBe(false);
   });
 
-  it('parses ?deck & ?addFriend intents and hydrates cloned ?deck=<id> cards via oracleId', async () => {
-    const intents = parseCloudUrlIntents('?deck=shared-99&addFriend=mana_mage');
-    expect(intents).toEqual({
-      sharedDeckId: 'shared-99',
-      addFriendHandle: 'mana_mage',
-    });
-
+  it('hydrates cloned ?deck=<id> cards via oracleId and computes fallback synergy themes', async () => {
     const localAtraxa = makeCard('print-2xm-atraxa', 'Atraxa, Praetors Voice', 'oracle-atraxa', {
       isCommander: true,
       colorIdentity: ['W', 'U', 'B', 'G'],
@@ -810,5 +818,43 @@ describe('App Cloud Sync Integration', () => {
     expect(recoveredBundle.schemaVersion).toBe(1);
     expect(controller.getSnapshot().syncError).toBeNull();
     expect(controller.getSnapshot().overallSyncStatus).toBe('synced');
+
+    // clearSyncError & cleanupAfterAccountDeletion reset state and wipe owned cloud records
+    await db.decks.put({
+      id: 'del-acct-deck',
+      ownerUid: VERIFIED_USER.uid,
+      ownerHandle: ALICE_PROFILE.handle,
+      name: 'Owned Deck',
+      commanderIds: [],
+      mainboard: {},
+      sideboard: {},
+      lockSearchToCommanderIdentity: true,
+      visibility: 'private',
+      revision: 1,
+      syncStatus: 'synced',
+      createdAt: '2026-11-15T00:00:00.000Z',
+      updatedAt: '2026-11-15T00:00:00.000Z',
+    });
+    await controller.cleanupAfterAccountDeletion(VERIFIED_USER.uid);
+    expect((await listSavedDeckRecords(db)).some((d) => d.id === 'del-acct-deck')).toBe(false);
+    controller.clearSyncError();
+    expect(controller.getSnapshot().syncError).toBeNull();
+
+    // Window 'online' event triggers syncNow when authenticated & verified
+    const onlineWin = new FakeEventTarget();
+    const onlineCtrl = new CloudSyncController({
+      provider,
+      db,
+      resolveCardsByIds: async () => ({}),
+      windowTarget: onlineWin,
+      documentTarget: null,
+    });
+    controllers.push(onlineCtrl);
+    onlineCtrl.attachListeners();
+    onlineCtrl.setAuthContext(VERIFIED_USER, ALICE_PROFILE);
+    const syncSpy = vi.spyOn(onlineCtrl, 'syncNow');
+    onlineWin.dispatch('online');
+    await Promise.resolve();
+    expect(syncSpy).toHaveBeenCalledTimes(1);
   });
 });

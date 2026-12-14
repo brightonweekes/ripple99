@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   computeCollectionValuation,
+  loadCachedPrintingsMapForItems,
   refreshCollectionPricesFromScryfall,
   resolveItemUnitPriceUsd,
 } from '../collections/pricingService.js';
@@ -13,6 +14,7 @@ import {
   clearCloudCollectionsForOwner,
   computeAllOwnedSummary,
   createCollection,
+  deleteCollectionPermanently,
   ensureDefaultCollection,
   getCollection,
   getCollectionOracleIdIndex,
@@ -20,6 +22,7 @@ import {
   listCollectionItems,
   listCollections,
   moveOrCopyCollectionItems,
+  recalculateCollectionSummary,
   setCollectionItemQuantity,
   softDeleteCollection,
   updateCollectionItem,
@@ -84,24 +87,28 @@ function makePrinting(overrides: Partial<ScryfallPrintingInfo> = {}): ScryfallPr
 }
 
 describe('collectionDb & pricingService', () => {
-  const createdDbs: MtgCardDatabase[] = [];
+  let sharedDb: MtgCardDatabase;
 
-  function createTestDb(suffix: string): MtgCardDatabase {
-    const db = new MtgCardDatabase(`mtg-col-test-${suffix}-${Math.random().toString(36).slice(2)}`);
-    createdDbs.push(db);
-    return db;
-  }
+  beforeAll(() => {
+    sharedDb = new MtgCardDatabase(`mtg-col-shared-${Math.random().toString(36).slice(2)}`);
+  });
 
-  afterEach(async () => {
-    while (createdDbs.length > 0) {
-      const db = createdDbs.pop()!;
-      db.close();
-      await db.delete();
-    }
+  beforeEach(async () => {
+    await Promise.all([
+      sharedDb.collections.clear(),
+      sharedDb.collectionItems.clear(),
+      sharedDb.collectionChunkState.clear(),
+      sharedDb.printingsCache.clear(),
+    ]);
+  });
+
+  afterAll(async () => {
+    sharedDb.close();
+    await sharedDb.delete();
   });
 
   it('creates default collection, manages hybrid printing + Oracle items, and computes All Owned rollup excluding wishlists', async () => {
-    const db = createTestDb('hybrid-rollup');
+    const db = sharedDb;
 
     const main = await ensureDefaultCollection({}, db);
     expect(main.name).toBe('My Collection');
@@ -167,7 +174,7 @@ describe('collectionDb & pricingService', () => {
   });
 
   it('supports finish/printing updates, tombstones, move/copy between collections, and dirty bucket tracking', async () => {
-    const db = createTestDb('edit-move');
+    const db = sharedDb;
     const main = await ensureDefaultCollection({}, db);
     const trade = await createCollection({ name: 'Trades', kind: 'trade' }, db);
 
@@ -225,10 +232,68 @@ describe('collectionDb & pricingService', () => {
     await softDeleteCollection(trade.id, db);
     const visibleCols = await listCollections(db);
     expect(visibleCols.some((c) => c.id === trade.id)).toBe(false);
+
+    // Additional edge cases: copy mode, key-collision merge, same-key note clear, tombstone revival,
+    // permanent delete, listCollections filters, and missing-ID guards
+    const binderA = await createCollection({ name: 'Binder A', kind: 'collection' }, db);
+    const binderB = await createCollection({ name: 'Binder B', kind: 'trade' }, db);
+    const nf = await upsertCollectionItem(
+      binderA.id,
+      buildCollectionItemFromPrinting(printing, 'nonfoil', 1),
+      db,
+    );
+    const fl = await upsertCollectionItem(
+      binderA.id,
+      buildCollectionItemFromPrinting(printing, 'foil', 2),
+      db,
+    );
+    // Changing nonfoil -> foil collides with existing foil key and merges quantities (1 + 2 = 3)
+    const merged = await updateCollectionItem(binderA.id, nf!.item.itemKey, { finish: 'foil' }, db);
+    expect(merged?.totalCards).toBe(3);
+    expect(merged?.uniqueItems).toBe(1);
+
+    // Same-key update: set note then clear note with ''
+    await updateCollectionItem(binderA.id, fl!.item.itemKey, { note: 'Keep' }, db);
+    await updateCollectionItem(binderA.id, fl!.item.itemKey, { note: '' }, db);
+    const afterNoteClear = await listCollectionItems(binderA.id, {}, db);
+    expect(afterNoteClear[0]?.note).toBeUndefined();
+
+    // Copy mode leaves source untouched; same source/target is a no-op
+    const copied = await moveOrCopyCollectionItems(binderA.id, binderB.id, [fl!.item.itemKey], 'copy', db);
+    expect(copied.movedCount).toBe(1);
+    expect((await getCollection(binderA.id, db))?.totalCards).toBe(3);
+    expect((await getCollection(binderB.id, db))?.totalCards).toBe(3);
+    expect((await moveOrCopyCollectionItems(binderA.id, binderA.id, [fl!.item.itemKey], 'move', db)).movedCount).toBe(0);
+
+    // Batch upsert: empty inputs, blank oracle skipped, 120-char note cap, tombstone revival
+    await setCollectionItemQuantity(binderB.id, fl!.item.itemKey, 0, db);
+    await batchUpsertCollectionItems(
+      binderB.id,
+      [
+        { oracleId: '   ', name: 'Blank', quantityDelta: 1 },
+        {
+          ...buildCollectionItemFromPrinting(printing, 'foil', 2),
+          note: 'x'.repeat(160),
+        },
+      ],
+      db,
+    );
+    const revivedItems = await listCollectionItems(binderB.id, {}, db);
+    expect(revivedItems).toHaveLength(1);
+    expect(revivedItems[0]!.quantity).toBe(2);
+    expect(revivedItems[0]!.note?.length).toBe(120);
+
+    // Permanent delete removes collection, items, and chunk states atomically
+    await deleteCollectionPermanently(binderB.id, db);
+    expect(await getCollection(binderB.id, db)).toBeUndefined();
+    expect(await db.collectionItems.where('collectionId').equals(binderB.id).count()).toBe(0);
+    expect(await recalculateCollectionSummary('missing-col', db)).toBeNull();
+    expect(await updateCollectionItem('missing-col', 'k', { quantity: 1 }, db)).toBeNull();
+    expect(await listCollections(db, { kind: 'trade' })).toEqual([]);
   });
 
   it('clears only cloud-owned collections on sign-out and refreshes printing prices via Scryfall batch API without dirtying chunks', async () => {
-    const db = createTestDb('pricing-cloud');
+    const db = sharedDb;
     const localCol = await createCollection({ name: 'Guest Binder', ownerUid: null }, db);
     const cloudCol = await createCollection(
       { name: 'Cloud Binder', ownerUid: 'uid-alice', ownerHandle: 'alice' },
@@ -302,11 +367,51 @@ describe('collectionDb & pricingService', () => {
       .toArray();
     expect(dirtyAfterRefresh).toHaveLength(0);
 
-    // Valuation helper works cleanly offline
+    // Valuation helper works cleanly offline + loadCachedPrintingsMapForItems & pricing edge cases
     const items = await listCollectionItems(cloudCol.id, {}, db);
     const val = computeCollectionValuation(items);
     expect(val.estimatedUsd).toBe(251);
     expect(resolveItemUnitPriceUsd(items[0]!)).toBe(125.5);
+
+    const cachedPrintingsMap = await loadCachedPrintingsMapForItems(items, db);
+    expect(cachedPrintingsMap.get(scryId)?.prices.usdFoil).toBe(125.5);
+    // Oracle-level foil item does NOT inherit nonfoil catalog price
+    expect(
+      resolveItemUnitPriceUsd(
+        { ...items[0]!, scryfallId: undefined, finish: 'foil', lastPriceUsd: null },
+        { 'ora-study': makeCompactCard({ oracleId: 'ora-study', priceUsd: 40 }) },
+      ),
+    ).toBeNull();
+
+    // Refresh edge cases: empty IDs, no stale items, pre-aborted signal, and HTTP error response
+    expect((await refreshCollectionPricesFromScryfall([], { db })).requestedPrintings).toBe(0);
+    const noStale = await refreshCollectionPricesFromScryfall([cloudCol.id], {
+      db,
+      fetchImpl: mockFetch,
+      minIntervalMs: 0,
+      nowMs: Date.parse('2026-12-08T12:00:00.000Z'),
+    });
+    expect(noStale.requestedPrintings).toBe(0);
+
+    const abortCtrl = new AbortController();
+    abortCtrl.abort();
+    const abortedRes = await refreshCollectionPricesFromScryfall([cloudCol.id], {
+      db,
+      fetchImpl: mockFetch,
+      forceAll: true,
+      signal: abortCtrl.signal,
+      minIntervalMs: 0,
+    });
+    expect(abortedRes.aborted).toBe(true);
+
+    const errFetch = vi.fn(async () => new Response('Rate limited', { status: 429 })) as unknown as typeof fetch;
+    const errRes = await refreshCollectionPricesFromScryfall([cloudCol.id], {
+      db,
+      fetchImpl: errFetch,
+      forceAll: true,
+      minIntervalMs: 0,
+    });
+    expect(errRes.error).toBeTruthy();
 
     // Clear cloud copies leaves guest collection untouched
     const cleared = await clearCloudCollectionsForOwner('uid-alice', db);

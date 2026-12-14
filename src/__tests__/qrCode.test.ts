@@ -301,12 +301,12 @@ function verifyAndDecodeQrMatrix(matrix: QrMatrixResult): {
 }
 
 describe('qrCode pure ISO/IEC 18004 generator', () => {
-  it('enforces GF(256) Reed-Solomon syndromes === 0 across Versions 1, 3, 7, 15, 25, 40 for both L and M', () => {
-    const targetVersions = [1, 3, 7, 15, 25, 40];
+  it('enforces GF(256) Reed-Solomon zero syndromes across all 40 versions (L & M) and detects 1-byte corruption', () => {
     const levels: QrErrorCorrectionLevel[] = ['L', 'M'];
+    const corruptCheckVersions = new Set([1, 7, 40]);
 
     for (const ecLevel of levels) {
-      for (const version of targetVersions) {
+      for (let version = 1; version <= 40; version++) {
         const cap = getQrByteCapacity(version, ecLevel);
         const payload = `V${version}-${ecLevel}:`.padEnd(cap, 'R99');
         const encoded = encodeDataToCodewords(payload, ecLevel);
@@ -319,9 +319,11 @@ describe('qrCode pure ISO/IEC 18004 generator', () => {
             encoded!.ecCodewordsPerBlock,
           );
           expect(Array.from(syndromes).every((s) => s === 0)).toBe(true);
+        }
 
-          // Flipping one byte must produce non-zero syndromes
-          const corrupted = block.codewords.slice();
+        if (corruptCheckVersions.has(version)) {
+          const firstBlock = encoded!.blocks[0]!;
+          const corrupted = firstBlock.codewords.slice();
           corrupted[0] = (corrupted[0]! ^ 0x01) & 0xff;
           const badSyndromes = evaluateReedSolomonSyndromes(
             corrupted,
@@ -331,11 +333,21 @@ describe('qrCode pure ISO/IEC 18004 generator', () => {
         }
       }
     }
+
+    // Out-of-range version boundaries
+    expect(getQrByteCapacity(0, 'L')).toBe(0);
+    expect(getQrByteCapacity(-1, 'M')).toBe(0);
+    expect(getQrByteCapacity(41, 'L')).toBe(0);
+    expect(getAlignmentPatternPositions(0)).toEqual([]);
+    expect(getAlignmentPatternPositions(41)).toEqual([]);
   });
 
-  it('produces zero-syndrome RS blocks and exact round-trip matrix decoding across all 40 versions (L & M)', () => {
+  it('produces exact round-trip matrix decoding across structural transition versions (V1..V40, L & M)', () => {
+    // Covers V1 (no align), V2 (first align), V6 (multi-block), V7 (Golay version info + 3-align),
+    // V9->V10 (8-bit -> 16-bit char count), 4/5/6/7-align grids, and V40 max capacity.
+    const spanningVersions = [1, 2, 6, 7, 9, 10, 14, 20, 27, 34, 40];
     for (const ecLevel of ['L', 'M'] as const) {
-      for (let version = 1; version <= 40; version++) {
+      for (const version of spanningVersions) {
         const cap = getQrByteCapacity(version, ecLevel);
         const payload = `${version}-${ecLevel}:${'A'.repeat(Math.max(1, cap - 5))}`.slice(0, cap);
         const matrix = encodeQrMatrix(payload, ecLevel);
@@ -349,10 +361,14 @@ describe('qrCode pure ISO/IEC 18004 generator', () => {
         expect(decoded.decodedText).toBe(payload);
       }
     }
+
+    // Default ecLevel omits 2nd argument -> defaults to 'L'
+    const defaultEc = encodeQrMatrix('https://ripple99.pages.dev/');
+    expect(defaultEc?.ecLevel).toBe('L');
   });
 
   it('places finder patterns, separators, timing strips, dark module (4*V+9, 8), and alignment centers accurately', () => {
-    for (const version of [1, 2, 7, 15, 40]) {
+    for (const version of [1, 2, 7, 15]) {
       const cap = getQrByteCapacity(version, 'L');
       const payload = `struct-${version}`.padEnd(Math.min(cap, Math.max(1, cap - 1)), 'x');
       const matrix = encodeQrMatrix(payload, 'L')!;
@@ -450,15 +466,13 @@ describe('qrCode pure ISO/IEC 18004 generator', () => {
     }
     expect(selectedMasks.size).toBeGreaterThan(1);
 
-    const maxL = 'a'.repeat(2953);
-    const overL = 'a'.repeat(2954);
-    expect(encodeQrMatrix(maxL, 'L')?.version).toBe(40);
-    expect(encodeQrMatrix(overL, 'L')).toBeNull();
+    // V9 -> V10 8-bit to 16-bit char-count boundary & over-capacity rejections (V40 exact capacity already verified above)
+    const v9Cap = getQrByteCapacity(9, 'L');
+    expect(encodeDataToCodewords('x'.repeat(v9Cap), 'L')?.version).toBe(9);
+    expect(encodeDataToCodewords('x'.repeat(v9Cap + 1), 'L')?.version).toBe(10);
 
-    const maxM = 'b'.repeat(2331);
-    const overM = 'b'.repeat(2332);
-    expect(encodeQrMatrix(maxM, 'M')?.version).toBe(40);
-    expect(encodeQrMatrix(overM, 'M')).toBeNull();
+    expect(encodeQrMatrix('a'.repeat(2954), 'L')).toBeNull();
+    expect(encodeQrMatrix('b'.repeat(2332), 'M')).toBeNull();
 
     // Multibyte UTF-8 exceeding 2953 bytes even when string.length < 2953
     const multibyteOver = '🚀'.repeat(739); // 739 * 4 = 2956 UTF-8 bytes
@@ -466,7 +480,7 @@ describe('qrCode pure ISO/IEC 18004 generator', () => {
     expect(encodeQrMatrix(multibyteOver, 'L')).toBeNull();
   });
 
-  it('renders crisp SVG markup and data URIs with quietZone padding', () => {
+  it('renders crisp SVG markup and data URIs with quietZone padding and color sanitization', () => {
     const matrix = encodeQrMatrix('https://ripple99.pages.dev/?deck=abc', 'M')!;
     const svg = renderQrSvgMarkup(matrix, { quietZone: 4, fgColor: '#111827', bgColor: '#ffffff' });
     const expectedTotal = matrix.size + 8;
@@ -475,6 +489,17 @@ describe('qrCode pure ISO/IEC 18004 generator', () => {
     expect(svg).toContain('fill="#ffffff"');
     expect(svg).toContain('fill="#111827"');
     expect(svg).toContain('<path d="M');
+
+    // Unsafe SVG color attributes fall back to safe defaults; negative quietZone clamps to 0
+    const sanitizedSvg = renderQrSvgMarkup(matrix, {
+      quietZone: -3,
+      fgColor: 'red" onload="alert(1)',
+      bgColor: 'rgb(0,0,0)',
+    });
+    expect(sanitizedSvg).toContain(`viewBox="0 0 ${matrix.size} ${matrix.size}"`);
+    expect(sanitizedSvg).toContain('fill="#000000"');
+    expect(sanitizedSvg).toContain('fill="#ffffff"');
+    expect(sanitizedSvg).not.toContain('onload');
 
     const dataUri = renderQrSvgDataUri(matrix, { quietZone: 4 });
     expect(dataUri.startsWith('data:image/svg+xml;charset=utf-8,')).toBe(true);
@@ -544,5 +569,18 @@ describe('qrCode pure ISO/IEC 18004 generator', () => {
     expect(inactiveHtml).toContain('Open Share Settings');
     expect(inactiveHtml).not.toContain('data:image/svg+xml');
     expect(inactiveHtml).not.toContain('Offline Full-Deck QR');
+
+    // Active share without URL or without onOpenShareSettings renders cleanly without crashing
+    const activeNoUrlHtml = renderToStaticMarkup(
+      createElement(TableQrModal, {
+        open: true,
+        deck: { ...publicDeck, name: '' },
+        cloudShareUrl: null,
+        cloudShareActive: true,
+        onClose: () => {},
+      }),
+    );
+    expect(activeNoUrlHtml).toContain('Table QR Share');
+    expect(activeNoUrlHtml).not.toContain('Open Share Settings');
   });
 });

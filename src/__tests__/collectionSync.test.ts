@@ -1,5 +1,10 @@
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  mergeChunkItemsLWW,
+  resolveCollectionConflict,
+  unpackSharedCollectionChunks,
+} from '../cloud/collectionSync.js';
 import { CloudSyncEngine } from '../cloud/syncEngine.js';
 import { MtgCardDatabase } from '../db/cardDb.js';
 import {
@@ -8,6 +13,7 @@ import {
   getCollection,
   listCollectionItems,
   listCollections,
+  updateCollectionMetadata,
   upsertCollectionItem,
 } from '../db/collectionDb.js';
 import type { CloudProvider, PushResult } from '../types/cloud.js';
@@ -25,6 +31,8 @@ function createInMemoryCloudProvider(): CloudProvider & {
   const collections = new Map<string, CloudCollectionRecord>();
   const chunks = new Map<string, CloudCollectionChunkRecord>();
   const friendCollections = new Map<string, FriendCollectionSummary[]>();
+  let clockTick = 0;
+  const nextIso = () => new Date(Date.parse('2026-12-10T12:00:00.000Z') + ++clockTick * 1000).toISOString();
 
   return {
     collections,
@@ -80,7 +88,7 @@ function createInMemoryCloudProvider(): CloudProvider & {
       const next: CloudCollectionRecord = {
         ...col,
         revision: expectedRev + 1,
-        updatedAt: new Date(Date.now() + 10).toISOString(),
+        updatedAt: nextIso(),
       };
       collections.set(col.id, next);
       return { status: 'synced', record: next };
@@ -102,7 +110,7 @@ function createInMemoryCloudProvider(): CloudProvider & {
       const next: CloudCollectionChunkRecord = {
         ...chunk,
         revision: expectedRev + 1,
-        updatedAt: new Date(Date.now() + 10).toISOString(),
+        updatedAt: nextIso(),
       };
       chunks.set(key, next);
       return { status: 'synced', record: next };
@@ -117,26 +125,36 @@ function createInMemoryCloudProvider(): CloudProvider & {
 }
 
 describe('Chunked Collection Cloud Sync (CRDT LWW multi-device merge)', () => {
-  const createdDbs: MtgCardDatabase[] = [];
+  let phoneDb: MtgCardDatabase;
+  let laptopDb: MtgCardDatabase;
 
-  function createTestDb(suffix: string): MtgCardDatabase {
-    const db = new MtgCardDatabase(`mtg-col-sync-${suffix}-${Math.random().toString(36).slice(2)}`);
-    createdDbs.push(db);
-    return db;
-  }
+  beforeAll(() => {
+    const suffix = Math.random().toString(36).slice(2);
+    phoneDb = new MtgCardDatabase(`mtg-col-sync-phone-${suffix}`);
+    laptopDb = new MtgCardDatabase(`mtg-col-sync-laptop-${suffix}`);
+  });
 
-  afterEach(async () => {
-    while (createdDbs.length > 0) {
-      const db = createdDbs.pop()!;
-      db.close();
-      await db.delete();
-    }
+  beforeEach(async () => {
+    await Promise.all([
+      phoneDb.collections.clear(),
+      phoneDb.collectionItems.clear(),
+      phoneDb.collectionChunkState.clear(),
+      phoneDb.syncMeta.clear(),
+      laptopDb.collections.clear(),
+      laptopDb.collectionItems.clear(),
+      laptopDb.collectionChunkState.clear(),
+      laptopDb.syncMeta.clear(),
+    ]);
+  });
+
+  afterAll(async () => {
+    phoneDb.close();
+    laptopDb.close();
+    await Promise.all([phoneDb.delete(), laptopDb.delete()]);
   });
 
   it('syncs collections across two devices, skips untouched empty default, and auto-merges concurrent offline scans via LWW', async () => {
     const cloud = createInMemoryCloudProvider();
-    const phoneDb = createTestDb('phone');
-    const laptopDb = createTestDb('laptop');
 
     const phoneEngine = new CloudSyncEngine({
       provider: cloud,
@@ -261,5 +279,145 @@ describe('Chunked Collection Cloud Sync (CRDT LWW multi-device merge)', () => {
     expect(bundle.collections?.some((c) => c.id === emptyDefault.id)).toBe(true);
     expect(bundle.collections?.some((c) => c.id === extraWish.id)).toBe(true);
     expect(bundle.collectionItems?.length).toBe(3);
+  });
+
+  it('resolves same-bucket LWW timestamp ties, metadata conflicts (keep-cloud/keep-local/keep-both), and unpacks shared chunks', async () => {
+    // 1. Direct LWW merge: newer timestamp wins; on exact tie, active beats deleted & higher qty beats lower qty
+    const sameTs = '2026-12-10T12:00:00.000Z';
+    const merged = mergeChunkItemsLWW(
+      'col-lww',
+      0,
+      [
+        {
+          id: 'col-lww::k-tie-qty',
+          collectionId: 'col-lww',
+          itemKey: 'k-tie-qty',
+          bucket: 0,
+          oracleId: 'ora-1',
+          finish: 'nonfoil',
+          quantity: 1,
+          name: 'Sol Ring',
+          commanderLegal: true,
+          lastPriceUsd: 1,
+          addedAt: sameTs,
+          updatedAt: sameTs,
+          deletedAt: null,
+        },
+        {
+          id: 'col-lww::k-tie-del',
+          collectionId: 'col-lww',
+          itemKey: 'k-tie-del',
+          bucket: 0,
+          oracleId: 'ora-2',
+          finish: 'nonfoil',
+          quantity: 0,
+          name: 'Arcane Signet',
+          commanderLegal: true,
+          lastPriceUsd: 1,
+          addedAt: sameTs,
+          updatedAt: sameTs,
+          deletedAt: sameTs,
+        },
+      ],
+      {
+        'k-tie-qty': { o: 'ora-1', f: 'nonfoil', q: 4, nm: 'Sol Ring', cl: true, u: sameTs },
+        'k-tie-del': { o: 'ora-2', f: 'nonfoil', q: 1, nm: 'Arcane Signet', cl: true, u: sameTs },
+      },
+    );
+    expect(merged.mergedLocalItems.find((i) => i.itemKey === 'k-tie-qty')?.quantity).toBe(4);
+    expect(merged.mergedLocalItems.find((i) => i.itemKey === 'k-tie-del')?.deletedAt).toBeNull();
+    expect(merged.mergedLocalItems.find((i) => i.itemKey === 'k-tie-del')?.quantity).toBe(1);
+
+    // 2. unpackSharedCollectionChunks filters tombstones/qty<=0 and sorts by total value desc
+    const sharedHeader: CloudCollectionRecord = {
+      id: 'col-share',
+      ownerUid: 'uid-alice',
+      ownerHandle: 'alice',
+      name: 'Shared Binder',
+      kind: 'collection',
+      countsAsOwned: true,
+      bucketCount: 8,
+      totalCards: 3,
+      uniqueItems: 2,
+      estimatedUsd: 101,
+      visibility: 'public',
+      sharedWithUids: [],
+      revision: 1,
+      createdAt: sameTs,
+      updatedAt: sameTs,
+      deletedAt: null,
+    };
+    const unpacked = unpackSharedCollectionChunks(sharedHeader, [
+      {
+        collectionId: 'col-share',
+        ownerUid: 'uid-alice',
+        bucket: 0,
+        revision: 1,
+        updatedAt: sameTs,
+        entries: {
+          cheap: { o: 'o1', f: 'nonfoil', q: 1, nm: 'Cheap', cl: true, p: 1, u: sameTs },
+          pricey: { o: 'o2', f: 'foil', q: 2, nm: 'Pricey', cl: true, p: 50, u: sameTs },
+          gone: { o: 'o3', f: 'nonfoil', q: 0, nm: 'Gone', cl: true, p: 99, u: sameTs, d: sameTs },
+        },
+      },
+    ]);
+    expect(unpacked.map((i) => i.name)).toEqual(['Pricey', 'Cheap']);
+
+    // 3. Metadata conflict detection + resolveCollectionConflict across keep-cloud, keep-local, keep-both
+    const cloud = createInMemoryCloudProvider();
+    const phoneEngine = new CloudSyncEngine({ provider: cloud, db: phoneDb, resolveCardsByIds: async () => ({}) });
+    const laptopEngine = new CloudSyncEngine({ provider: cloud, db: laptopDb, resolveCardsByIds: async () => ({}) });
+
+    const col = await createCollection({ name: 'Original Binder', kind: 'collection' }, phoneDb);
+    await upsertCollectionItem(col.id, { oracleId: 'ora-1', name: 'Sol Ring', quantityDelta: 1, priceUsd: 2 }, phoneDb);
+    await phoneEngine.syncAll('uid-alice', 'alice');
+    await laptopEngine.syncAll('uid-alice', 'alice');
+
+    // Concurrent metadata rename on both devices
+    await updateCollectionMetadata(col.id, { name: 'Phone Name' }, phoneDb);
+    await updateCollectionMetadata(col.id, { name: 'Laptop Name' }, laptopDb);
+    await phoneEngine.syncAll('uid-alice', 'alice');
+    const conflictRes = await laptopEngine.syncAll('uid-alice', 'alice');
+    const colConflict = conflictRes.conflicts.find((c) => c.kind === 'collection' && c.id === col.id);
+    expect(colConflict).toBeDefined();
+
+    // keep-cloud adopts cloud name
+    await resolveCollectionConflict(cloud, laptopDb, colConflict!, 'keep-cloud', 'uid-alice', 'alice');
+    expect((await getCollection(col.id, laptopDb))?.name).toBe('Phone Name');
+
+    // keep-local pushes local name over cloud
+    await updateCollectionMetadata(col.id, { name: 'Laptop Override' }, laptopDb);
+    const localAfter = (await getCollection(col.id, laptopDb))!;
+    await resolveCollectionConflict(
+      cloud,
+      laptopDb,
+      {
+        ...colConflict!,
+        localRecord: localAfter,
+        cloudRecord: cloud.collections.get(col.id)!,
+      },
+      'keep-local',
+      'uid-alice',
+      'alice',
+    );
+    expect(cloud.collections.get(col.id)?.name).toBe('Laptop Override');
+
+    // keep-both preserves local copy under a new ID alongside cloud collection
+    await updateCollectionMetadata(col.id, { name: 'Local Diverged' }, laptopDb);
+    const diverged = (await getCollection(col.id, laptopDb))!;
+    await resolveCollectionConflict(
+      cloud,
+      laptopDb,
+      {
+        ...colConflict!,
+        localRecord: diverged,
+        cloudRecord: cloud.collections.get(col.id)!,
+      },
+      'keep-both',
+      'uid-alice',
+      'alice',
+    );
+    const allLaptopCols = await listCollections(laptopDb);
+    expect(allLaptopCols.some((c) => c.name.includes('(Local Copy)'))).toBe(true);
   });
 });

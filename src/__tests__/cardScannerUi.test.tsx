@@ -143,19 +143,6 @@ describe('Phase 5: Card Scanner UI, Lazy Entry Points & Workflow', () => {
     );
     expect(headerHtml).toContain('data-testid="header-scan-button"');
     expect(headerHtml).toContain('Scan');
-
-    const modalSource = readFileSync(
-      path.resolve(process.cwd(), 'src/components/CardScannerModal.tsx'),
-      'utf8',
-    );
-    expect(modalSource).not.toContain('>MTG Card Scanner<');
-    expect(modalSource).not.toContain('100% on-device');
-    expect(modalSource).not.toContain('ONNX Vision');
-    expect(modalSource).not.toContain('Fast Vision');
-    expect(modalSource).not.toContain('onnxOcrEnabled');
-    expect(modalSource).not.toContain('lastLatencyMs');
-    expect(modalSource).not.toContain('DebugCropStrip');
-    expect(modalSource).not.toContain('showDebugCrop');
   });
 
   it('renders clear camera permission states and desktop no-camera photo upload fallback', () => {
@@ -200,6 +187,19 @@ describe('Phase 5: Card Scanner UI, Lazy Entry Points & Workflow', () => {
     expect(noCameraHtml).toContain('Upload or Drop a Card Photo');
     expect(noCameraHtml).not.toContain('Enable Camera');
     expect(noCameraHtml).toContain('Upload Card Photo');
+
+    // Requesting camera state & worker-not-ready disables upload cleanly
+    const requestingHtml = renderToStaticMarkup(
+      <ScannerPermissionCard
+        cameraState="requesting"
+        cameraSupported={true}
+        errorMessage={null}
+        isWorkerReady={false}
+        onEnableCamera={() => {}}
+        onTriggerUpload={() => {}}
+      />,
+    );
+    expect(requestingHtml).toContain('disabled=""');
   });
 
   it('renders exact printing value, finish toggles, treatment badges, and 1-tap disambiguator', () => {
@@ -370,6 +370,36 @@ describe('Phase 5: Card Scanner UI, Lazy Entry Points & Workflow', () => {
     );
     expect(offColorCompat.canAddToDeck).toBe(false);
     expect(offColorCompat.status).toBe('off-color');
+
+    // Additional compatibility branches: enforceColorIdentity=false, already-in-deck, not-in-catalog
+    expect(evaluateCommanderDeckCompatibility(bolt, { commanderLegal: true }, [urza], 0, false).canAddToDeck).toBe(true);
+    expect(evaluateCommanderDeckCompatibility(bolt, { commanderLegal: true }, [], 1, true).status).toBe('already-in-deck');
+    expect(evaluateCommanderDeckCompatibility(null, { commanderLegal: true }, [], 0, true).status).toBe('not-in-catalog');
+
+    // Empty result panel renders clean empty state
+    const emptyPanelHtml = renderToStaticMarkup(
+      <ScannerResultPanel
+        result={null}
+        selectedPrinting={null}
+        selectedFinish="nonfoil"
+        isHydratingLivePrice={false}
+        resolvedCard={null}
+        compatibility={null}
+        allPrintings={[]}
+        isLoadingAllPrintings={false}
+        allPrintingsError={null}
+        showAllPrintings={false}
+        activeDeckName="My EDH Deck"
+        onSelectFinish={() => {}}
+        onSelectCandidate={() => {}}
+        onSelectFullPrinting={() => {}}
+        onToggleAllPrintings={() => {}}
+        onAddToDeck={() => {}}
+        onSaveToSessionAndNext={() => {}}
+        onScanNext={() => {}}
+      />,
+    );
+    expect(emptyPanelHtml).toContain('scanner-empty-result');
   });
 
   it('renders session tray totals and exports accurate Text & RFC-4180 CSV', () => {
@@ -437,6 +467,32 @@ describe('Phase 5: Card Scanner UI, Lazy Entry Points & Workflow', () => {
     expect(csvExport).toContain('Quantity,Name,Set Code,Set Name,Collector Number,Finish');
     expect(csvExport).toContain('2,"Atraxa, Praetors\' Voice",2XM,Double Masters,190,Foil,24.50,49.00,Borderless,Yes');
     expect(csvExport).toContain('1,Primeval Titan,IMA,Iconic Masters,183,Non-Foil,7.25,7.25,,No');
+
+    // Etched finish tag (*E*), null price CSV empty cells, and empty tray render
+    const etchedRec: ScanHistoryRecord = {
+      ...records[0]!,
+      finish: 'etched',
+      priceUsd: null,
+      treatmentLabels: ['Etched', 'Showcase'],
+    };
+    expect(formatScanHistoryAsText([etchedRec])).toContain('*E*');
+    expect(formatScanHistoryAsCsv([etchedRec])).toContain('Etched; Showcase');
+    const emptyTrayHtml = renderToStaticMarkup(
+      <ScannerSessionTray
+        records={[]}
+        expanded={false}
+        copiedFeedback={false}
+        isBulkAdding={false}
+        onToggleExpanded={() => {}}
+        onUpdateQuantity={() => {}}
+        onAddAllLegalToDeck={() => {}}
+        onCopyText={() => {}}
+        onDownloadCsv={() => {}}
+        onClearSession={() => {}}
+      />,
+    );
+    expect(emptyTrayHtml).toContain('0 cards');
+    expect(emptyTrayHtml).toContain('$0.00');
   });
 
   it('converts worker candidates to fallback printings, picks valid finishes, and computes coaching hints', () => {

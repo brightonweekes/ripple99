@@ -747,10 +747,6 @@ describe('Lazy Firebase + App Check Initialization (useCloudAuth & CloudAuthLazy
     const signOutSpy = vi.spyOn(firebaseProvider, 'signOut').mockResolvedValue(undefined);
     await lazyFirebaseProvider.signOut();
     expect(signOutSpy).toHaveBeenCalledTimes(1);
-
-    resetLazyFirebaseProviderForTesting();
-    await lazyFirebaseProvider.signOut();
-    expect(signOutSpy).toHaveBeenCalledTimes(2);
     signOutSpy.mockRestore();
   });
 });

@@ -260,4 +260,146 @@ describe('deckAnalytics', () => {
     expect(islandPlan!.addQuantity).toBeGreaterThan(plainsPlan!.addQuantity);
     expect(plan.some((p) => p.card.name === 'Swamp')).toBe(false);
   });
+
+  it('handles empty decks, legal 100-card decks, MDFCs, special mana pips, fetchland sources, and auto-fill edge cases', () => {
+    // 1. Empty deck divide-by-zero guards & missing-commander warning
+    const emptyReport = computeDeckAnalytics(makeDraft());
+    expect(emptyReport.averageCmc).toBe(0);
+    expect(emptyReport.averageCmcWithLands).toBe(0);
+    expect(emptyReport.isCommanderLegal100).toBe(false);
+    expect(emptyReport.issues.some((i) => i.type === 'missing-commander')).toBe(true);
+
+    // 2. Legal 100-card deck happy path & singular over/under messages & >2 commanders
+    const cmd = makeCard({
+      id: 'cmd-g',
+      name: 'Mono-G Cmd',
+      manaCost: '{G}',
+      cmc: 1,
+      typeLine: 'Legendary Creature — Elf',
+      colorIdentity: ['G'],
+      isCommanderEligible: true,
+    });
+    const forest = makeCard({
+      id: 'forest',
+      name: 'Forest',
+      manaCost: '',
+      cmc: 0,
+      typeLine: 'Basic Land — Forest',
+      colorIdentity: ['G'],
+      maxCopies: null,
+    });
+    const legal100 = computeDeckAnalytics(
+      makeDraft({
+        commanders: [cmd],
+        mainboard: { [forest.id]: { card: forest, quantity: 99 } },
+      }),
+    );
+    expect(legal100.isCommanderLegal100).toBe(true);
+    expect(legal100.issues).toEqual([]);
+    expect(legal100.averageCmcWithLands).toBe(0.01);
+
+    const over101 = computeDeckAnalytics(
+      makeDraft({
+        commanders: [cmd],
+        mainboard: { [forest.id]: { card: forest, quantity: 100 } },
+      }),
+    );
+    expect(over101.isCommanderLegal100).toBe(false);
+    expect(over101.issues.some((i) => i.severity === 'error' && i.message.includes('1 card over'))).toBe(true);
+
+    const threeCmds = computeDeckAnalytics(
+      makeDraft({
+        commanders: [cmd, { ...cmd, id: 'c2' }, { ...cmd, id: 'c3' }],
+        mainboard: { [forest.id]: { card: forest, quantity: 97 } },
+      }),
+    );
+    expect(threeCmds.isCommanderLegal100).toBe(false);
+
+    // 3. MDFC spell-front vs land-front, Phyrexian/twobrid/{C}/{X} pips, fetchland & non-ramp mana sources, qty <= 0 skipped
+    const mdfcSpellFront = makeCard({
+      id: 'mdfc-spell',
+      name: 'Bala Ged Recovery // Bala Ged Sanctuary',
+      manaCost: '{2}{G}',
+      cmc: 3,
+      typeLine: 'Sorcery // Land',
+      oracleText: 'Return target card.\n//\n{T}: Add {G}.',
+      colorIdentity: ['G'],
+      layout: 'modal_dfc',
+    });
+    const mdfcLandFront = makeCard({
+      id: 'mdfc-land',
+      name: 'Barkchannel Pathway // Tidechannel Pathway',
+      manaCost: '',
+      cmc: 0,
+      typeLine: 'Land // Land',
+      oracleText: '{T}: Add {G}.',
+      colorIdentity: ['G'],
+      layout: 'modal_dfc',
+    });
+    const specialPips = makeCard({
+      id: 'special-pips',
+      name: 'Phyrexian Twobrid',
+      manaCost: '{X}{C}{G/P}{2/W}',
+      cmc: 2,
+      typeLine: 'Artifact Creature — Golem',
+      oracleText: '{T}: Add {G}.', // not a land or ramp role -> should NOT count as mana source
+      colorIdentity: ['W', 'G'],
+    });
+    const fetchland = makeCard({
+      id: 'fetch',
+      name: 'Flooded Strand',
+      manaCost: '',
+      cmc: 0,
+      typeLine: 'Land',
+      oracleText: '{T}, Pay 1 life, Sacrifice Flooded Strand: Search your library for a Plains or Island card.',
+    });
+    const anyColorNoCmd = makeCard({
+      id: 'orchard',
+      name: 'City of Brass',
+      manaCost: '',
+      cmc: 0,
+      typeLine: 'Land',
+      oracleText: '{T}: Add one mana of any color.',
+    });
+    const zeroQty = makeCard({ id: 'zero', name: 'Zero Copy', manaCost: '{R}', cmc: 1, typeLine: 'Instant' });
+
+    const complexReport = computeDeckAnalytics(
+      makeDraft({
+        commanders: [],
+        mainboard: {
+          [mdfcSpellFront.id]: { card: mdfcSpellFront, quantity: 1 },
+          [mdfcLandFront.id]: { card: mdfcLandFront, quantity: 1 },
+          [specialPips.id]: { card: specialPips, quantity: 1 },
+          [fetchland.id]: { card: fetchland, quantity: 1 },
+          [anyColorNoCmd.id]: { card: anyColorNoCmd, quantity: 1 },
+          [zeroQty.id]: { card: zeroQty, quantity: 0 },
+        },
+      }),
+    );
+    expect(complexReport.landCount).toBe(3); // mdfcLandFront + fetchland + anyColorNoCmd (spell-front MDFC is non-land)
+    expect(complexReport.nonLandCount).toBe(2); // mdfcSpellFront + specialPips (zeroQty skipped)
+    expect(complexReport.pipCounts).toEqual({ W: 1, U: 0, B: 0, R: 0, G: 2, C: 1 });
+    // Fetchland contributes W+U; City of Brass with no commander falls back to WUBRG; mdfcSpellFront+LandFront add G
+    expect(complexReport.sourceCounts.W).toBeGreaterThanOrEqual(2);
+    expect(complexReport.sourceCounts.U).toBeGreaterThanOrEqual(2);
+    expect(complexReport.sourceCounts.R).toBe(1); // from City of Brass WUBRG fallback only
+    expect(complexReport.typeCounts.Creature).toBe(1); // Artifact Creature prioritizes Creature
+
+    // 4. computeBasicLandAutoFill: slotsNeeded === 0, colorless -> Wastes, equal weights when 0 pips, missing basics
+    const wastes = makeCard({ id: 'wastes', name: 'Wastes', typeLine: 'Basic Land', manaCost: '', cmc: 0, maxCopies: null });
+    const plains = makeCard({ id: 'plains', name: 'Plains', typeLine: 'Basic Land — Plains', manaCost: '', cmc: 0, maxCopies: null });
+    const colorlessCmd = makeCard({ id: 'koz', name: 'Kozilek', colorIdentity: [], isCommanderEligible: true });
+
+    expect(computeBasicLandAutoFill(makeDraft({ commanders: [cmd], mainboard: { [forest.id]: { card: forest, quantity: 99 } } }), { Forest: forest }, 100)).toEqual([]);
+    expect(computeBasicLandAutoFill(makeDraft({ commanders: [colorlessCmd] }), { Wastes: wastes }, 10)).toEqual([
+      { card: wastes, addQuantity: 9 },
+    ]);
+    // Colored commander with 0 colored pips splits evenly across its colors
+    const zeroPipWb = makeCard({ id: 'wb', name: 'Colorless Cost WB', manaCost: '{3}', colorIdentity: ['W', 'G'], isCommanderEligible: true });
+    const evenPlan = computeBasicLandAutoFill(makeDraft({ commanders: [zeroPipWb] }), { Plains: plains, Forest: forest }, 11);
+    expect(evenPlan.reduce((s, p) => s + p.addQuantity, 0)).toBe(10);
+    expect(evenPlan.map((p) => p.addQuantity).sort()).toEqual([5, 5]);
+    // Missing basic lands returns []
+    expect(computeBasicLandAutoFill(makeDraft({ commanders: [cmd] }), {}, 10)).toEqual([]);
+  });
 });

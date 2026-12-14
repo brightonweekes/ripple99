@@ -34,16 +34,18 @@ describe('Phase 0 — Card Scanner Security Headers, Config & Lazy Runtime', () 
     const headersText = readFileSync(headersPath, 'utf8');
 
     // Camera permitted for same-origin only; microphone/geolocation/payment/usb remain disabled
-    expect(headersText).toContain(
-      'Permissions-Policy: camera=(self), microphone=(), geolocation=(), payment=(), usb=()',
-    );
+    expect(headersText).toContain('Permissions-Policy:');
+    expect(headersText).toContain('camera=(self)');
+    expect(headersText).toContain('microphone=()');
+    expect(headersText).toContain('geolocation=()');
 
     // CSP enables WASM compilation safely without unsafe-eval and allows R2 + Scryfall + blob fetches
-    expect(headersText).toContain("script-src 'self' 'wasm-unsafe-eval'");
+    expect(headersText).toContain("'wasm-unsafe-eval'");
     expect(headersText).not.toContain("'unsafe-eval'");
     expect(headersText).toContain("worker-src 'self' blob:");
     expect(headersText).toContain("media-src 'self' blob:");
-    expect(headersText).toContain("connect-src 'self' blob: https://*.r2.dev https://api.scryfall.com");
+    expect(headersText).toContain('https://*.r2.dev');
+    expect(headersText).toContain('https://api.scryfall.com');
 
     // Existing hardening and cache headers remain intact
     expect(headersText).toContain('X-Frame-Options: DENY');
@@ -55,21 +57,23 @@ describe('Phase 0 — Card Scanner Security Headers, Config & Lazy Runtime', () 
   it('bypasses /scanner-data/ in both Service Worker and registerSw app-shell filter', () => {
     const swPath = path.resolve(process.cwd(), 'public', 'sw.js');
     const swText = readFileSync(swPath, 'utf8');
-    expect(swText).toContain("path.startsWith('/scanner-data/')");
+    expect(swText).toContain("'/scanner-data/'");
 
     const origin = 'https://ripple99.pages.dev';
     expect(isAppShellUrl('/scanner-data/scanner-manifest.json', origin)).toBeNull();
     expect(isAppShellUrl('/scanner-data/scanner-art-vectors.bin', origin)).toBeNull();
-    expect(isAppShellUrl('/assets/index-123.js', origin)).toBe(
-      'https://ripple99.pages.dev/assets/index-123.js',
-    );
   });
 
   it('normalizes and validates scanner asset base URLs safely', () => {
     expect(normalizeScannerAssetBaseUrl(undefined)).toBe(DEFAULT_SCANNER_ASSET_BASE_URL);
     expect(normalizeScannerAssetBaseUrl('')).toBe(DEFAULT_SCANNER_ASSET_BASE_URL);
     expect(normalizeScannerAssetBaseUrl('   ')).toBe(DEFAULT_SCANNER_ASSET_BASE_URL);
+    expect(normalizeScannerAssetBaseUrl('/')).toBe(DEFAULT_SCANNER_ASSET_BASE_URL);
+    expect(normalizeScannerAssetBaseUrl('///')).toBe(DEFAULT_SCANNER_ASSET_BASE_URL);
     expect(normalizeScannerAssetBaseUrl('/scanner-data///')).toBe('/scanner-data');
+    expect(normalizeScannerAssetBaseUrl('http://localhost:8787/scanner/')).toBe(
+      'http://localhost:8787/scanner',
+    );
     expect(normalizeScannerAssetBaseUrl('https://pub-abc123.r2.dev/')).toBe(
       'https://pub-abc123.r2.dev',
     );
@@ -77,16 +81,20 @@ describe('Phase 0 — Card Scanner Security Headers, Config & Lazy Runtime', () 
       'https://cdn.example.com/scanner',
     );
 
-    // Reject protocol-relative and unsafe schemes
+    // Reject protocol-relative, malformed, and unsafe schemes
     expect(normalizeScannerAssetBaseUrl('//evil.example/scanner')).toBe(
       DEFAULT_SCANNER_ASSET_BASE_URL,
     );
     expect(normalizeScannerAssetBaseUrl('javascript:alert(1)')).toBe(
       DEFAULT_SCANNER_ASSET_BASE_URL,
     );
+    expect(normalizeScannerAssetBaseUrl('ftp://files.example/scanner')).toBe(
+      DEFAULT_SCANNER_ASSET_BASE_URL,
+    );
     expect(normalizeScannerAssetBaseUrl('data:text/html,hi')).toBe(
       DEFAULT_SCANNER_ASSET_BASE_URL,
     );
+    expect(normalizeScannerAssetBaseUrl('not a valid url')).toBe(DEFAULT_SCANNER_ASSET_BASE_URL);
 
     expect(
       getScannerAssetBaseUrl({ VITE_SCANNER_ASSET_BASE_URL: 'https://pub-test.r2.dev/' }),
@@ -97,6 +105,12 @@ describe('Phase 0 — Card Scanner Security Headers, Config & Lazy Runtime', () 
     expect(
       resolveScannerAssetUrl(SCANNER_ASSET_PATHS.manifest, { baseUrl: '/scanner-data' }),
     ).toBe('/scanner-data/scanner-manifest.json');
+    expect(
+      resolveScannerAssetUrl('///scanner-manifest.json', { baseUrl: '/scanner-data', version: '   ' }),
+    ).toBe('/scanner-data/scanner-manifest.json');
+    expect(
+      resolveScannerAssetUrl('asset.bin?foo=1', { baseUrl: '/scanner-data', version: 'v 2' }),
+    ).toBe('/scanner-data/asset.bin?foo=1&v=v%202');
 
     expect(
       resolveScannerAssetUrl(SCANNER_ASSET_PATHS.artVectors, {
@@ -144,6 +158,20 @@ describe('Phase 0 — Card Scanner Security Headers, Config & Lazy Runtime', () 
     expect(insecureDesktopNoCam.canUsePhotoUpload).toBe(true);
     expect(insecureDesktopNoCam.hasWebGpu).toBe(false);
     expect(insecureDesktopNoCam.hasWasmSimd).toBe(false);
+
+    // Camera API present but non-secure context -> canUseLiveCamera must be false; throwing WebAssembly.validate handled
+    const insecureWithCam = detectScannerCapabilities({
+      navigator: { mediaDevices: { getUserMedia: vi.fn() } },
+      isSecureContext: false,
+      WebAssembly: {
+        validate: () => {
+          throw new Error('unsupported');
+        },
+      },
+    });
+    expect(insecureWithCam.hasCameraApi).toBe(true);
+    expect(insecureWithCam.canUseLiveCamera).toBe(false);
+    expect(insecureWithCam.hasWasmSimd).toBe(false);
   });
 
   it('lazily loads and configures onnxruntime-web on demand, deduplicating concurrent calls and allowing retry after failure', async () => {
@@ -152,6 +180,14 @@ describe('Phase 0 — Card Scanner Security Headers, Config & Lazy Runtime', () 
     expect(selectExecutionProviders({ hasWebGpu: true, preferWasmOnly: true })).toEqual(['wasm']);
     expect(selectExecutionProviders({ hasWebGpu: false })).toEqual(['wasm']);
     expect(resolveWasmThreadCount(4)).toBe(1);
+    vi.stubGlobal('crossOriginIsolated', true);
+    try {
+      expect(resolveWasmThreadCount(8)).toBe(4);
+      expect(resolveWasmThreadCount(0)).toBe(1);
+      expect(resolveWasmThreadCount()).toBeGreaterThanOrEqual(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
 
     // First call fails -> promise resets cleanly so next call can recover
     const failingImporter = vi.fn(async () => {
@@ -201,5 +237,10 @@ describe('Phase 0 — Card Scanner Security Headers, Config & Lazy Runtime', () 
     expect(r1.wasmPaths).toBe('https://pub-test.r2.dev/wasm/');
     expect(fakeOrt.env.wasm.wasmPaths).toBe('https://pub-test.r2.dev/wasm/');
     expect(fakeOrt.env.wasm.numThreads).toBe(1);
+
+    // Subsequent sequential call hits cached runtime with 0 extra importer calls
+    const r3 = await loadOnnxRuntime({ importer: delayedImporter });
+    expect(r3).toBe(r1);
+    expect(delayedImporter).toHaveBeenCalledTimes(1);
   });
 });

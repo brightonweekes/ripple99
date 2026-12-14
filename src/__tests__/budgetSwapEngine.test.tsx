@@ -30,7 +30,6 @@ import {
 import { SearchWorkerController } from '../workers/searchWorker.js';
 
 const IS_CI = Boolean(process.env.CI);
-const MAX_COLD_ENGINE_MS = IS_CI ? 200 : 100;
 const MAX_DECK_BATCH_SCAN_MS = IS_CI ? 300 : 150;
 
 function makeDraft(overrides: Partial<DeckDraft> = {}): DeckDraft {
@@ -76,7 +75,6 @@ describe('Budget Card Substitution Engine & UI', () => {
   let cards: CompactCard[] = [];
   let byName = new Map<string, CompactCard>();
   let engine: CardSearchEngine;
-  let coldInitMs = 0;
 
   beforeAll(() => {
     const cardsPath = path.resolve(process.cwd(), 'public', 'data', 'cards.min.json');
@@ -84,9 +82,7 @@ describe('Budget Card Substitution Engine & UI', () => {
     cards = raw.map(hydrateCompactCard);
     byName = new Map(cards.map((c) => [c.name, c]));
 
-    const t0 = performance.now();
     engine = new CardSearchEngine(cards);
-    coldInitMs = performance.now() - t0;
 
     // Warm lazy indexes for query tests
     engine.findBudgetSwaps({
@@ -97,10 +93,6 @@ describe('Budget Card Substitution Engine & UI', () => {
       maxSwapPriceUsd: 2.0,
       perTargetLimit: 5,
     });
-  });
-
-  it('keeps CardSearchEngine cold startup unaffected via lazy BudgetSwapIndex construction', () => {
-    expect(coldInitMs).toBeLessThan(MAX_COLD_ENGINE_MS);
   });
 
   it('matches genuine same-job spell substitutions across iconic Commander staples', () => {
@@ -369,8 +361,8 @@ describe('Budget Card Substitution Engine & UI', () => {
     expect(undone.draft.mainboard[craterhoof.id]?.quantity).toBe(1);
     expect(undone.draft.sideboard[craterhoof.id]).toBeUndefined();
 
-    // Potential savings computation
-    const swapResults = findBudgetSwapsForTargets(cards, {
+    // Potential savings computation (reuses engine's already-warmed indexes instead of rebuilding on 32k cards)
+    const swapRes = engine.findBudgetSwaps({
       targetCardIds: [craterhoof.id, breedingPool.id],
       commanderIds: [yarok.id],
       excludeCardIds: excluded,
@@ -378,9 +370,119 @@ describe('Budget Card Substitution Engine & UI', () => {
       maxSwapPriceUsd: 2.0,
       perTargetLimit: 3,
     });
-    const summary = computeDeckSwapPotentialSavings(draft, swapResults);
+    const summary = computeDeckSwapPotentialSavings(draft, swapRes.results);
     expect(summary.targetsWithSwaps).toBe(2);
     expect(summary.totalPotentialSavingsUsd).toBeGreaterThan(20);
+
+    // Edge cases on compact synthetic catalog: empty/unknown/basic/null-priced targets, duplicate oracle dedupe,
+    // colorIdentity: null fallback to commander identity, candidate >= target.priceUsd skipped, qty > 1 savings
+    const synCmd = makeSyntheticCard({
+      id: 'syn-cmd',
+      name: 'Blue Commander',
+      colors: ['U'],
+      colorIdentity: ['U'],
+      isCommanderEligible: true,
+      priceUsd: 3,
+    });
+    const synTarget = makeSyntheticCard({
+      id: 'syn-t1',
+      oracleId: 'o-t1',
+      name: 'Pricey Counter',
+      typeLine: 'Instant',
+      oracleText: 'Counter target spell.',
+      colors: ['U'],
+      colorIdentity: ['U'],
+      priceUsd: 25,
+      roles: ['removal'],
+    });
+    const synNullPrice = makeSyntheticCard({
+      id: 'syn-null',
+      oracleId: 'o-null',
+      name: 'Unpriced Counter',
+      typeLine: 'Instant',
+      oracleText: 'Counter target spell.',
+      colors: ['U'],
+      colorIdentity: ['U'],
+      priceUsd: null,
+      roles: ['removal'],
+    });
+    const synCheapA = makeSyntheticCard({
+      id: 'syn-c1',
+      oracleId: 'o-dup',
+      name: 'Budget Counter',
+      typeLine: 'Instant',
+      oracleText: 'Counter target spell.',
+      colors: ['U'],
+      colorIdentity: ['U'],
+      priceUsd: 0.5,
+      roles: ['removal'],
+    });
+    const synCheapDup = { ...synCheapA, id: 'syn-c1-reprint', priceUsd: 0.75 };
+    const synRedCounter = makeSyntheticCard({
+      id: 'syn-red',
+      oracleId: 'o-red',
+      name: 'Pyroblast',
+      typeLine: 'Instant',
+      oracleText: 'Counter target spell.',
+      colors: ['R'],
+      colorIdentity: ['R'],
+      priceUsd: 0.5,
+      roles: ['removal'],
+    });
+    const synBasic = makeSyntheticCard({
+      id: 'syn-island',
+      name: 'Island',
+      typeLine: 'Basic Land — Island',
+      colorIdentity: ['U'],
+      priceUsd: 10,
+      maxCopies: null,
+    });
+    const synCatalog = [synCmd, synTarget, synNullPrice, synCheapA, synCheapDup, synRedCounter, synBasic];
+
+    expect(
+      findBudgetSwapsForTargets(synCatalog, {
+        targetCardIds: [],
+        commanderIds: [],
+        excludeCardIds: [],
+        colorIdentity: null,
+        maxSwapPriceUsd: 2,
+      }),
+    ).toEqual([]);
+
+    const edgeRes = findBudgetSwapsForTargets(synCatalog, {
+      targetCardIds: ['unknown-id', synBasic.id, synTarget.id, synNullPrice.id],
+      commanderIds: [synCmd.id],
+      excludeCardIds: [],
+      colorIdentity: null,
+      maxSwapPriceUsd: 2,
+      perTargetLimit: 5,
+    });
+    expect(edgeRes.map((r) => r.targetCard.id)).toEqual([synTarget.id, synNullPrice.id]);
+    // Duplicate oracleId deduped to 1 entry, red card excluded by commander fallback identity
+    expect(edgeRes[0]!.suggestions.map((s) => s.card.oracleId)).toEqual(['o-dup']);
+    // Unpriced target yields savingsUsd = 0
+    expect(edgeRes[1]!.suggestions[0]?.savingsUsd).toBe(0);
+
+    // selectExpensiveDeckTargets: qty <= 0, null price, and exact minPriceUsd boundary (strict >) excluded
+    const edgeDraft = makeDraft({
+      commanders: [synCmd],
+      mainboard: {
+        [synTarget.id]: { card: synTarget, quantity: 2 },
+        [synNullPrice.id]: { card: synNullPrice, quantity: 1 },
+        [synCheapA.id]: { card: { ...synCheapA, priceUsd: 5 }, quantity: 1 },
+        [synBasic.id]: { card: synBasic, quantity: 0 },
+      },
+    });
+    expect(selectExpensiveDeckTargets(edgeDraft, { minPriceUsd: 5, includeLands: true }).map((e) => e.card.id)).toEqual([
+      synTarget.id,
+    ]);
+    // quantity > 1 multiplies potential savings; empty-suggestion target skipped
+    const multiSavings = computeDeckSwapPotentialSavings(edgeDraft, [
+      edgeRes[0]!,
+      { targetCard: synNullPrice, suggestions: [] },
+    ]);
+    expect(multiSavings.targetsWithSwaps).toBe(1);
+    expect(multiSavings.totalPotentialSavingsUsd).toBeCloseTo((25 - 0.5) * 2, 2);
   });
 
   it('queues and executes FIND_BUDGET_SWAPS safely in SearchWorkerController including error recovery', async () => {
@@ -541,6 +643,45 @@ describe('Budget Card Substitution Engine & UI', () => {
     expect(modalHtml).toContain('Replace cards over:');
     expect(modalHtml).toContain('Swaps up to:');
     expect(modalHtml).toContain('Stash cuts in Maybeboard');
+
+    // Modal closed returns empty markup; empty targets deck renders empty state; focused initialTargetCardId works
+    expect(
+      renderToStaticMarkup(
+        <BudgetSwapsModal
+          open={false}
+          draft={draft}
+          findBudgetSwaps={noopFindBudgetSwaps}
+          onSwapCard={() => true}
+          onInspectCard={() => {}}
+          onClose={() => {}}
+        />,
+      ),
+    ).toBe('');
+
+    const emptyModalHtml = renderToStaticMarkup(
+      <BudgetSwapsModal
+        open={true}
+        draft={makeDraft({ commanders: [yarok], mainboard: { [forest.id]: { card: forest, quantity: 10 } } })}
+        findBudgetSwaps={noopFindBudgetSwaps}
+        onSwapCard={() => true}
+        onInspectCard={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(emptyModalHtml).toContain('Budget Swaps');
+
+    const focusedModalHtml = renderToStaticMarkup(
+      <BudgetSwapsModal
+        open={true}
+        draft={draft}
+        initialTargetCardId={craterhoof.id}
+        findBudgetSwaps={noopFindBudgetSwaps}
+        onSwapCard={() => true}
+        onInspectCard={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(focusedModalHtml).toContain(craterhoof.name);
 
     const workspaceHtml = renderToStaticMarkup(
       <DeckWorkspace

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { exportDeckToText, parseDeckListText } from '../deck/deckSerializer.js';
+import { exportDeckToText, parseDeckListText, resolveDeckDraftFromText } from '../deck/deckSerializer.js';
 import { decodeDeckFromUrlParam, encodeDeckToUrlParam } from '../deck/urlCodec.js';
 import type { CompactCard } from '../types/card.js';
 import type { DeckCardEntry, DeckDraft } from '../types/deck.js';
@@ -147,5 +147,116 @@ describe('deckSerializer (Moxfield/MTGO text & ?d= URL codec)', () => {
     // Corrupted inputs return null gracefully
     expect(decodeDeckFromUrlParam('not-valid-base64!!!')).toBeNull();
     expect(decodeDeckFromUrlParam('')).toBeNull();
+  });
+
+  it('covers parseDeckListText, exportDeckToText, resolveDeckDraftFromText, and urlCodec edge cases', async () => {
+    // CRLF, comments, qty-less lines, 0 clamped to 1, stacked annotations, section aliases
+    const messy = [
+      '# top comment',
+      '// regular comment',
+      'Command Zone:',
+      'Korvold, Fae-Cursed King (ELD) 329 *F* *E* #Cmd',
+      'Main Deck:',
+      '0 Sol Ring',
+      'SB: Arcane Signet',
+      'Maybeboard:',
+      '2 Pitiless Plunderer',
+    ].join('\r\n');
+    const parsed = parseDeckListText(messy);
+    expect(parsed.lines).toEqual([
+      { name: 'Korvold, Fae-Cursed King', quantity: 1, section: 'commander' },
+      { name: 'Sol Ring', quantity: 1, section: 'mainboard' },
+      { name: 'Arcane Signet', quantity: 1, section: 'sideboard' },
+      { name: 'Pitiless Plunderer', quantity: 2, section: 'sideboard' },
+    ]);
+
+    // exportDeckToText: includeSideboard=false, qty <= 0 skipped, alphabetical sort
+    const cA = makeCard('a', 'Arcane Signet');
+    const cZ = makeCard('z', 'Zulaport Cutthroat');
+    const cZero = makeCard('zero', 'Zero Card');
+    const sb = makeCard('sb', 'Benched Card');
+    const expDraft: DeckDraft = {
+      id: 'exp-1',
+      name: 'Sort Test',
+      commanders: [],
+      mainboard: {
+        [cZ.id]: { card: cZ, quantity: 1 },
+        [cA.id]: { card: cA, quantity: 2 },
+        [cZero.id]: { card: cZero, quantity: 0 },
+      },
+      sideboard: { [sb.id]: { card: sb, quantity: 1 } },
+      lockSearchToCommanderIdentity: true,
+      createdAt: '2026-11-13T00:00:00.000Z',
+      updatedAt: '2026-11-13T00:00:00.000Z',
+    };
+    const noSbText = exportDeckToText(expDraft, false);
+    expect(noSbText).not.toContain('SIDEBOARD:');
+    expect(noSbText).not.toContain('Zero Card');
+    expect(noSbText.indexOf('2 Arcane Signet')).toBeLessThan(noSbText.indexOf('1 Zulaport Cutthroat'));
+
+    // resolveDeckDraftFromText: empty -> null, deduped missingNames, commander cap 2 + dup skip + ineligible -> mainboard, dup line summing
+    expect(
+      await resolveDeckDraftFromText('   ', async () => ({ byId: {}, byName: {}, basicLands: {} })),
+    ).toBeNull();
+    const cmd1 = makeCard('cmd-1', 'Cmd One', true);
+    const cmd2 = makeCard('cmd-2', 'Cmd Two', true);
+    const cmd3 = makeCard('cmd-3', 'Cmd Three', true);
+    const notCmd = makeCard('nc-1', 'Sol Ring', false);
+    const lookupMap: Record<string, CompactCard> = {
+      'cmd one': cmd1,
+      'cmd two': cmd2,
+      'cmd three': cmd3,
+      'sol ring': notCmd,
+    };
+    const resolved = await resolveDeckDraftFromText(
+      `
+      COMMANDER:
+      1 cmd one
+      1 Cmd One
+      1 Cmd Two
+      1 Cmd Three
+      1 Sol Ring
+      MAINBOARD:
+      2 Sol Ring
+      1 Missing Card
+      1 Missing Card
+      `,
+      async () => ({ byId: {}, byName: lookupMap, basicLands: {} }),
+      'Fallback Deck',
+    );
+    expect(resolved).not.toBeNull();
+    expect(resolved!.draft.name).toBe('Fallback Deck');
+    expect(resolved!.draft.commanders.map((c) => c.id)).toEqual(['cmd-1', 'cmd-2']);
+    // 3rd commander & ineligible Sol Ring fall into mainboard; duplicate Sol Ring sums to 3
+    expect(resolved!.draft.mainboard['cmd-3']?.quantity).toBe(1);
+    expect(resolved!.draft.mainboard['nc-1']?.quantity).toBe(3);
+    expect(resolved!.missingNames).toEqual(['Missing Card']);
+
+    // urlCodec edge cases: j_ fallback, qty > 255 clamp, qty <= 0 omitted, 120-char name truncation, malformed j_ & binary guards
+    const uuid1 = '11111111-1111-4111-8111-111111111111';
+    const uuid2 = '22222222-2222-4222-8222-222222222222';
+    const longName = '🐉'.repeat(70); // > 120 chars
+    const binEdgeParam = encodeDeckToUrlParam({
+      ...expDraft,
+      name: longName,
+      commanders: [makeCard(uuid1, 'Cmd1', true), makeCard(uuid2, 'Cmd2', true)],
+      mainboard: {
+        [uuid1]: { card: makeCard(uuid1, 'Many'), quantity: 500 },
+        [uuid2]: { card: makeCard(uuid2, 'None'), quantity: 0 },
+      },
+      sideboard: {},
+    });
+    const binEdgeDecoded = decodeDeckFromUrlParam(binEdgeParam);
+    expect(binEdgeDecoded?.name.length).toBeLessThanOrEqual(120);
+    expect(binEdgeDecoded?.commanderIds).toEqual([uuid1, uuid2]);
+    expect(binEdgeDecoded?.mainboard).toEqual([[uuid1, 255]]);
+
+    // Malformed j_ payload & corrupted binary (wrong magic / truncated)
+    const badJsonParam = `j_${Buffer.from(JSON.stringify({ name: 123 })).toString('base64url')}`;
+    expect(decodeDeckFromUrlParam(badJsonParam)).toBeNull();
+    const wrongMagic = Buffer.from([0x02, 0, 0, 0, 0, 0, 0, 0]).toString('base64url');
+    expect(decodeDeckFromUrlParam(wrongMagic)).toBeNull();
+    const truncatedBin = Buffer.from([0x01, 0, 50, 0, 0, 0, 0, 0]).toString('base64url');
+    expect(decodeDeckFromUrlParam(truncatedBin)).toBeNull();
   });
 });
