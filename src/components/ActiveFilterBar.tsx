@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { FileText, Grid2X2, LayoutGrid, X } from 'lucide-react';
 import { PARTNER_TYPE_LABELS, RARITY_BY_ID, ROLE_BY_ID } from '../config/searchConfig.js';
+import { formatCmcEqualValues } from '../search/cmcFilter.js';
 import { formatRippleThemeLabel, RIPPLE_MODE_META } from '../search/rippleEngine.js';
 import type { ViewMode } from '../types/deck.js';
 import { ALL_OWNED_COLLECTION_ID, type CollectionRecord } from '../types/collection.js';
@@ -161,11 +162,18 @@ export function ActiveFilterBar({
     });
   }
 
-  if (filter.cmcValue !== null) {
+  const equalCmcValues = filter.cmcOperator === '=' ? (filter.cmcValues ?? []) : [];
+  if (equalCmcValues.length > 0) {
+    chips.push({
+      key: 'cmc',
+      label: `MV = ${formatCmcEqualValues(equalCmcValues)}`,
+      onRemove: () => onUpdateFilter({ cmcValue: null, cmcValues: [] }),
+    });
+  } else if (filter.cmcValue !== null) {
     chips.push({
       key: 'cmc',
       label: `MV ${filter.cmcOperator} ${filter.cmcValue}`,
-      onRemove: () => onUpdateFilter({ cmcValue: null }),
+      onRemove: () => onUpdateFilter({ cmcValue: null, cmcValues: [] }),
     });
   }
 

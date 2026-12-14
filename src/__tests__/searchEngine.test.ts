@@ -675,4 +675,63 @@ describe('CardSearchEngine against real 32,000+-card Commander catalog', () => {
       }
     }
   });
+
+  it('supports multi-select Mana Values in = mode including 6+ bucket within latency budget', () => {
+    const mv0 = engine.search(withFilter({ cmcOperator: '=', cmcValue: 0, pageSize: 5 }));
+    const mv2 = engine.search(withFilter({ cmcOperator: '=', cmcValue: 2, pageSize: 5 }));
+    const mv5 = engine.search(withFilter({ cmcOperator: '=', cmcValue: 5, pageSize: 5 }));
+    const mv6Plus = engine.search(withFilter({ cmcOperator: '>=', cmcValue: 6, pageSize: 5 }));
+
+    // Combination: 0, 2, 5, 6+ (exact disjoint sum)
+    const comboWithSixPlusFilter = withFilter({
+      cmcOperator: '=',
+      cmcValue: null,
+      cmcValues: [0, 2, 5, 6],
+      sortBy: 'cmc-desc',
+      pageSize: 200,
+    });
+    const comboWithSixPlus = engine.search(comboWithSixPlusFilter);
+    expect(comboWithSixPlus.totalMatches).toBe(
+      mv0.totalMatches + mv2.totalMatches + mv5.totalMatches + mv6Plus.totalMatches,
+    );
+    // Highest CMC cards (7+) must be included when 6+ is selected
+    expect(comboWithSixPlus.matches[0]?.card.cmc).toBeGreaterThan(6);
+    for (const { card } of comboWithSixPlus.matches) {
+      const valid = card.cmc === 0 || card.cmc === 2 || card.cmc === 5 || card.cmc >= 6;
+      expect(valid).toBe(true);
+    }
+    expect(measureMedianExecutionMs(engine, comboWithSixPlusFilter)).toBeLessThan(MAX_QUERY_MS);
+
+    // Combination without 6+: 0, 2, 5 — must exclude 1, 3, 4, and 6+
+    const comboWithoutSixPlus = engine.search(
+      withFilter({
+        cmcOperator: '=',
+        cmcValue: null,
+        cmcValues: [0, 2, 5],
+        sortBy: 'cmc-desc',
+        pageSize: 200,
+      }),
+    );
+    expect(comboWithoutSixPlus.totalMatches).toBe(
+      mv0.totalMatches + mv2.totalMatches + mv5.totalMatches,
+    );
+    for (const { card } of comboWithoutSixPlus.matches) {
+      expect([0, 2, 5]).toContain(card.cmc);
+    }
+
+    // 6+ alone in = mode matches all cards with cmc >= 6
+    const sixPlusOnlyInEqual = engine.search(
+      withFilter({
+        cmcOperator: '=',
+        cmcValue: null,
+        cmcValues: [6],
+        sortBy: 'cmc-asc',
+        pageSize: 50,
+      }),
+    );
+    expect(sixPlusOnlyInEqual.totalMatches).toBe(mv6Plus.totalMatches);
+    for (const { card } of sixPlusOnlyInEqual.matches) {
+      expect(card.cmc).toBeGreaterThanOrEqual(6);
+    }
+  });
 });

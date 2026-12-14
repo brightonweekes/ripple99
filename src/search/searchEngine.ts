@@ -30,6 +30,7 @@ import {
   type BudgetSwapIndex,
 } from './budgetSwapEngine.js';
 import { analyzeBuildableCommanders } from './commanderBuilderAnalyzer.js';
+import { CMC_SIX_PLUS_VALUE } from './cmcFilter.js';
 import {
   buildMergedRippleProfile,
   buildRippleIndex,
@@ -1226,6 +1227,24 @@ export class CardSearchEngine {
       colMode !== 'off' && colIds.length > 0 ? this.resolveCombinedCollectionMask(colIds) : null;
     const colFilterExclude = colMode === 'not-in';
 
+    const equalCmcValues = filter.cmcOperator === '=' ? (filter.cmcValues ?? []) : [];
+    const hasMultiCmc = equalCmcValues.length > 0;
+    let cmcMultiMask = 0;
+    let cmcMultiIncludeSixPlus = false;
+    let cmcMultiExtraSet: Set<number> | null = null;
+    if (hasMultiCmc) {
+      for (const v of equalCmcValues) {
+        if (v >= 0 && v < CMC_SIX_PLUS_VALUE && Number.isInteger(v)) {
+          cmcMultiMask |= 1 << v;
+        } else if (v === CMC_SIX_PLUS_VALUE) {
+          cmcMultiIncludeSixPlus = true;
+        } else {
+          if (cmcMultiExtraSet === null) cmcMultiExtraSet = new Set<number>();
+          cmcMultiExtraSet.add(v);
+        }
+      }
+    }
+
     for (let i = 0; i < cards.length; i++) {
       const card = cards[i]!;
 
@@ -1262,7 +1281,17 @@ export class CardSearchEngine {
         }
       }
 
-      if (filter.cmcValue !== null) {
+      if (hasMultiCmc) {
+        const cmc = card.cmc;
+        const matchesSixPlus = cmcMultiIncludeSixPlus && cmc >= CMC_SIX_PLUS_VALUE;
+        const matchesBucket =
+          cmc >= 0 &&
+          cmc < CMC_SIX_PLUS_VALUE &&
+          (cmc | 0) === cmc &&
+          (cmcMultiMask & (1 << cmc)) !== 0;
+        const matchesExtra = cmcMultiExtraSet !== null && cmcMultiExtraSet.has(cmc);
+        if (!matchesSixPlus && !matchesBucket && !matchesExtra) continue;
+      } else if (filter.cmcValue !== null) {
         const cmc = card.cmc;
         const target = filter.cmcValue;
         let cmcPass = true;

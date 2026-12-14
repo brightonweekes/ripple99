@@ -23,6 +23,13 @@ import {
   THEME_CATEGORIES,
   THEME_METADATA,
 } from '../config/searchConfig.js';
+import {
+  getCmcOperatorChangePatch,
+  getCmcPillClickPatch,
+  getSelectedEqualCmcValues,
+  isCmcPillActive,
+  isCmcPillHighlighted,
+} from '../search/cmcFilter.js';
 import { canHaveSecondCommander, getCombinedColorIdentity } from '../search/commanderRules.js';
 import {
   formatRippleThemeLabel,
@@ -625,18 +632,31 @@ export function FilterSidebar({
         </div>
       </section>
 
-      {/* 4. Mana Value (CMC) Quick Pills */}
+      {/* 4. Mana Value Quick Pills */}
       <section className="space-y-2 border-t border-slate-800/80 pt-3">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-            Mana Value (CMC)
+            Mana Value
           </h2>
           <div className="inline-flex rounded-md border border-slate-800 bg-slate-950 p-0.5 text-[10px]">
             {(['<=', '=', '>='] as const).map((op) => (
               <button
                 key={op}
                 type="button"
-                onClick={() => onUpdateFilter({ cmcOperator: op as CmcOperator })}
+                aria-pressed={filter.cmcOperator === op}
+                title={
+                  op === '<='
+                    ? 'Less than or equal to'
+                    : op === '>='
+                      ? 'Greater than or equal to'
+                      : 'Exact match (select multiple)'
+                }
+                onClick={() => {
+                  const patch = getCmcOperatorChangePatch(filter, op as CmcOperator);
+                  if (Object.keys(patch).length > 0) {
+                    onUpdateFilter(patch);
+                  }
+                }}
                 className={`rounded px-1.5 py-0.5 font-mono transition ${
                   filter.cmcOperator === op
                     ? 'bg-amber-500/20 font-bold text-amber-200'
@@ -651,25 +671,16 @@ export function FilterSidebar({
 
         <div className="grid grid-cols-7 gap-1">
           {CMC_QUICK_PILLS.map((pill) => {
-            const isSixPlus = pill.forceOp === '>=';
-            const active = isSixPlus
-              ? filter.cmcValue === 6 && filter.cmcOperator === '>='
-              : filter.cmcValue === pill.value && filter.cmcOperator !== '>=';
+            const active = isCmcPillActive(filter, pill.value);
+            const highlighted = isCmcPillHighlighted(filter, pill.value);
             return (
               <button
                 key={pill.label}
                 type="button"
-                onClick={() => {
-                  if (active) {
-                    onUpdateFilter({ cmcValue: null });
-                  } else if (pill.forceOp) {
-                    onUpdateFilter({ cmcValue: pill.value, cmcOperator: pill.forceOp });
-                  } else {
-                    onUpdateFilter({ cmcValue: pill.value });
-                  }
-                }}
+                aria-pressed={active}
+                onClick={() => onUpdateFilter(getCmcPillClickPatch(filter, pill))}
                 className={`rounded-md border py-1 text-center font-mono text-[11px] transition ${
-                  active
+                  highlighted
                     ? 'border-amber-400 bg-amber-500/25 font-bold text-amber-100'
                     : 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-600'
                 }`}
@@ -679,6 +690,21 @@ export function FilterSidebar({
             );
           })}
         </div>
+
+        {filter.cmcOperator === '=' && (
+          <div className="flex items-center justify-between text-[10px] text-slate-400">
+            <span>Select any combination</span>
+            {getSelectedEqualCmcValues(filter).length > 0 && (
+              <button
+                type="button"
+                onClick={() => onUpdateFilter({ cmcValue: null, cmcValues: [] })}
+                className="text-slate-400 transition hover:text-slate-200"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        )}
       </section>
 
       {/* 5. Card Types & Tribal Subtype Selector */}

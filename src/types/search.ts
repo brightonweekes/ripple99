@@ -28,6 +28,7 @@ export interface SearchFilter {
   colorlessOnly: boolean;
   colorMatchMode: ColorMatchMode;
   cmcValue: number | null;
+  cmcValues: number[];
   cmcOperator: CmcOperator;
   cardTypes: string[];
   subtypes: string[];
@@ -56,6 +57,7 @@ export const DEFAULT_SEARCH_FILTER: SearchFilter = {
   colorlessOnly: false,
   colorMatchMode: 'include',
   cmcValue: null,
+  cmcValues: [],
   cmcOperator: '<=',
   cardTypes: [],
   subtypes: [],
