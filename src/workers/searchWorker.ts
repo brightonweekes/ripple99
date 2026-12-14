@@ -89,7 +89,6 @@ export class SearchWorkerController {
       requestId,
       byId: ids && ids.length > 0 ? activeEngine.getCardsByIdMap(ids) : {},
       byName: names && names.length > 0 ? activeEngine.getCardsByNames(names) : {},
-      basicLands: activeEngine.getBasicLands(),
     });
   }
 
@@ -148,9 +147,6 @@ export class SearchWorkerController {
           manifest: syncResult.manifest,
         },
       });
-
-      // Push canonical basic lands map so DeckWorkspace Quick-Station is immediately populated
-      this.respondToResolve(nextEngine, 0);
 
       // Flush any queued RESOLVE_CARDS requests sent before catalog finished loading
       const resolvesToRun = this.pendingResolves;

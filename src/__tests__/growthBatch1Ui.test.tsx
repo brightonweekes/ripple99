@@ -281,7 +281,6 @@ describe('Ripple99 Growth Batch 1 UI & Helpers', () => {
         analytics={analytics}
         totalDeckPriceUsd={0}
         combinedColorIdentity={[]}
-        basicLands={{}}
         onRenameDeck={() => {}}
         onChangeVisibility={() => {}}
         onRemoveCommander={() => {}}
@@ -296,7 +295,6 @@ describe('Ripple99 Growth Batch 1 UI & Helpers', () => {
         onAddToSideboard={() => {}}
         onRemoveOneSideboard={() => {}}
         onDeleteSideboard={() => {}}
-        onAutoFillBasics={() => {}}
         onMoveIllegalToSideboard={() => {}}
         onQuickFilterRole={() => {}}
         onOpenDeckManager={() => {}}
@@ -312,6 +310,12 @@ describe('Ripple99 Growth Batch 1 UI & Helpers', () => {
     expect(workspaceHtml).not.toContain('Browse Catalog');
     expect(workspaceHtml).not.toContain('Share Link');
     expect(workspaceHtml).not.toContain('Export PNG');
+    expect(workspaceHtml).not.toContain('Basic Land Station');
+    expect(workspaceHtml).toContain('Mana Curve');
+    expect(workspaceHtml.indexOf('Command Zone')).toBeLessThan(workspaceHtml.indexOf('Mana Curve'));
+    expect(workspaceHtml.indexOf('Mana Curve')).toBeLessThan(
+      workspaceHtml.indexOf('Pips vs. Mana Sources'),
+    );
     expect(workspaceHtml).not.toContain('Table QR');
     expect(workspaceHtml).not.toContain('Scan Cards');
 
@@ -829,7 +833,6 @@ describe('Ripple99 Growth Batch 1 UI & Helpers', () => {
         analytics={computeDeckAnalytics(deck)}
         totalDeckPriceUsd={0}
         combinedColorIdentity={['U', 'B']}
-        basicLands={{}}
         onRenameDeck={() => {}}
         onRemoveCommander={() => {}}
         onToggleIdentityLock={() => {}}
@@ -843,7 +846,6 @@ describe('Ripple99 Growth Batch 1 UI & Helpers', () => {
         onAddToSideboard={() => {}}
         onRemoveOneSideboard={() => {}}
         onDeleteSideboard={() => {}}
-        onAutoFillBasics={() => {}}
         onMoveIllegalToSideboard={() => {}}
         onQuickFilterRole={() => {}}
         onOpenDeckManager={() => {}}

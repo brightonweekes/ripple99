@@ -689,7 +689,6 @@ describe('Budget Card Substitution Engine & UI', () => {
         analytics={analytics}
         totalDeckPriceUsd={30}
         combinedColorIdentity={yarok.colorIdentity}
-        basicLands={{ Forest: forest }}
         onRenameDeck={() => {}}
         onRemoveCommander={() => {}}
         onToggleIdentityLock={() => {}}
@@ -703,7 +702,6 @@ describe('Budget Card Substitution Engine & UI', () => {
         onAddToSideboard={() => {}}
         onRemoveOneSideboard={() => {}}
         onDeleteSideboard={() => {}}
-        onAutoFillBasics={() => {}}
         onMoveIllegalToSideboard={() => {}}
         onQuickFilterRole={() => {}}
         onOpenDeckManager={() => {}}

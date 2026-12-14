@@ -205,5 +205,4 @@ export type WorkerResponseMessage =
       requestId: number;
       byId: Record<string, CompactCard>;
       byName: Record<string, CompactCard>;
-      basicLands: Record<string, CompactCard>;
     };

@@ -328,7 +328,7 @@ describe('CardSearchEngine against real 32,000+-card Commander catalog', () => {
     }
   });
 
-  it('resolves cards by exact name, case-insensitive name, front-face DFC alias, and canonical basic lands', () => {
+  it('resolves cards by exact name, case-insensitive name, and front-face DFC alias', () => {
     const resolved = engine.getCardsByNames([
       'sol ring',
       'Arcane Signet',
@@ -340,12 +340,6 @@ describe('CardSearchEngine against real 32,000+-card Commander catalog', () => {
     expect(resolved['arcane signet']?.name).toBe('Arcane Signet');
     expect(resolved['bala ged recovery']?.name).toBe('Bala Ged Recovery // Bala Ged Sanctuary');
     expect(resolved['does not exist card 999']).toBeUndefined();
-
-    const basics = engine.getBasicLands();
-    for (const landName of ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest', 'Wastes']) {
-      expect(basics[landName]).toBeDefined();
-      expect(basics[landName]?.maxCopies).toBeNull();
-    }
   });
 
   it('includes restored Reserved List staples and sorts price-desc correctly (BUG-001)', () => {

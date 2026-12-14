@@ -16,7 +16,7 @@ import {
   OracleTextDisplay,
 } from '../components/ManaSymbol.js';
 import { computeDeckAnalytics } from '../deck/deckAnalytics.js';
-import type { CompactCard, ManaColor } from '../types/card.js';
+import type { CompactCard } from '../types/card.js';
 import type { DeckDraft } from '../types/deck.js';
 import { DEFAULT_SEARCH_FILTER, type SearchFilter } from '../types/search.js';
 
@@ -311,7 +311,7 @@ describe('ManaSymbol UI components & integrations', () => {
     expect(activeBarHtml).toContain('data-mana-symbol="R"');
   });
 
-  it('renders DeckWorkspace Basic Land Station and Pips vs Sources with mana SVGs', () => {
+  it('renders DeckWorkspace Pips vs Sources with mana SVGs and omits Basic Land Station', () => {
     const solRing = makeCard({
       id: 'sol-ring',
       name: 'Sol Ring',
@@ -320,24 +320,6 @@ describe('ManaSymbol UI components & integrations', () => {
       typeLine: 'Artifact',
       oracleText: '{T}: Add {C}{C}.',
     });
-
-    const basicLands: Record<string, CompactCard> = {};
-    const landDefs: Array<[string, ManaColor | null]> = [
-      ['Plains', 'W'],
-      ['Island', 'U'],
-      ['Swamp', 'B'],
-      ['Mountain', 'R'],
-      ['Forest', 'G'],
-      ['Wastes', null],
-    ];
-    for (const [landName, color] of landDefs) {
-      basicLands[landName] = makeCard({
-        id: `land-${landName.toLowerCase()}`,
-        name: landName,
-        typeLine: color ? `Basic Land — ${landName}` : 'Basic Land',
-        colorIdentity: color ? [color] : [],
-      });
-    }
 
     const wubrgSpell = makeCard({
       id: 'wubrg-spell',
@@ -372,7 +354,6 @@ describe('ManaSymbol UI components & integrations', () => {
         analytics={analytics}
         totalDeckPriceUsd={1}
         combinedColorIdentity={['W', 'U', 'B', 'R', 'G']}
-        basicLands={basicLands}
         onRenameDeck={() => {}}
         onRemoveCommander={() => {}}
         onToggleIdentityLock={() => {}}
@@ -386,7 +367,6 @@ describe('ManaSymbol UI components & integrations', () => {
         onAddToSideboard={() => {}}
         onRemoveOneSideboard={() => {}}
         onDeleteSideboard={() => {}}
-        onAutoFillBasics={() => {}}
         onMoveIllegalToSideboard={() => {}}
         onQuickFilterRole={() => {}}
         onOpenDeckManager={() => {}}
@@ -395,8 +375,8 @@ describe('ManaSymbol UI components & integrations', () => {
       />,
     );
 
-    expect(workspaceHtml).toContain('Plains');
-    expect(workspaceHtml).toContain('Wastes');
+    expect(workspaceHtml).not.toContain('Basic Land Station');
+    expect(workspaceHtml).toContain('Mana Curve');
     expect(workspaceHtml).toContain('White');
     expect(workspaceHtml).toContain('Colorless');
     expect(workspaceHtml).not.toMatch(/>\s*[WUBRGC]\s*<\/span>/);

@@ -14,7 +14,6 @@ import {
   saveDeckToDb,
   softDeleteSavedDeckRecord,
 } from '../db/deckDb.js';
-import { computeBasicLandAutoFill } from '../deck/deckAnalytics.js';
 import {
   canAddCardToDeck,
   canPairCommanders,
@@ -253,7 +252,6 @@ export interface UseDeckDraftReturn {
   moveCardToSideboard: (cardId: string) => void;
   moveCardToMainboard: (cardId: string) => boolean;
   swapCard: (outCardId: string, inCard: CompactCard, options?: SwapCardOptions) => boolean;
-  autoFillBasicLands: (basicLands: Record<string, CompactCard>) => number;
   moveIllegalCardsToSideboard: (illegalCardIds: readonly string[]) => number;
   renameDeck: (name: string) => void;
   setDeckDescription: (description: string) => void;
@@ -841,49 +839,6 @@ export function useDeckDraft(options: UseDeckDraftOptions = {}): UseDeckDraftRet
     [applyUserEdit],
   );
 
-  const autoFillBasicLands = useCallback(
-    (basicLands: Record<string, CompactCard>): number => {
-      if (Object.keys(basicLands).length === 0) {
-        setLastNotice({
-          message: 'Basic lands will be available once the catalog finishes loading.',
-          isError: true,
-        });
-        return 0;
-      }
-
-      const plan = computeBasicLandAutoFill(deck, basicLands, 100);
-      if (plan.length === 0) {
-        setLastNotice({ message: 'Deck is already at or above 100 cards.' });
-        return 0;
-      }
-
-      const totalAdded = plan.reduce((acc, item) => acc + item.addQuantity, 0);
-      applyUserEdit(
-        (prev) => {
-          const nextMainboard = { ...prev.mainboard };
-          for (const { card, addQuantity } of plan) {
-            const existing = nextMainboard[card.id];
-            nextMainboard[card.id] = {
-              card,
-              quantity: (existing?.quantity ?? 0) + addQuantity,
-            };
-          }
-          return {
-            ...prev,
-            mainboard: nextMainboard,
-            updatedAt: new Date().toISOString(),
-          };
-        },
-        { recomputeThemes: true },
-      );
-
-      const summary = plan.map((p) => `+${p.addQuantity} ${p.card.name}`).join(', ');
-      setLastNotice({ message: `Auto-filled ${totalAdded} basic lands (${summary}).` });
-      return totalAdded;
-    },
-    [applyUserEdit, deck],
-  );
-
   const moveIllegalCardsToSideboard = useCallback(
     (illegalCardIds: readonly string[]): number => {
       if (illegalCardIds.length === 0) return 0;
@@ -1245,7 +1200,6 @@ export function useDeckDraft(options: UseDeckDraftOptions = {}): UseDeckDraftRet
     moveCardToSideboard,
     moveCardToMainboard,
     swapCard,
-    autoFillBasicLands,
     moveIllegalCardsToSideboard,
     renameDeck,
     setDeckDescription,

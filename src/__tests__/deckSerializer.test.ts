@@ -196,7 +196,7 @@ describe('deckSerializer (Moxfield/MTGO text & ?d= URL codec)', () => {
 
     // resolveDeckDraftFromText: empty -> null, deduped missingNames, commander cap 2 + dup skip + ineligible -> mainboard, dup line summing
     expect(
-      await resolveDeckDraftFromText('   ', async () => ({ byId: {}, byName: {}, basicLands: {} })),
+      await resolveDeckDraftFromText('   ', async () => ({ byId: {}, byName: {} })),
     ).toBeNull();
     const cmd1 = makeCard('cmd-1', 'Cmd One', true);
     const cmd2 = makeCard('cmd-2', 'Cmd Two', true);
@@ -221,7 +221,7 @@ describe('deckSerializer (Moxfield/MTGO text & ?d= URL codec)', () => {
       1 Missing Card
       1 Missing Card
       `,
-      async () => ({ byId: {}, byName: lookupMap, basicLands: {} }),
+      async () => ({ byId: {}, byName: lookupMap }),
       'Fallback Deck',
     );
     expect(resolved).not.toBeNull();

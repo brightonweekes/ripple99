@@ -585,15 +585,6 @@ function selectTopCardIndicesInPlace(
   matchIndices.subarray(0, limit).sort(cmp);
 }
 
-const CANONICAL_BASIC_LAND_NAMES = new Set([
-  'Plains',
-  'Island',
-  'Swamp',
-  'Mountain',
-  'Forest',
-  'Wastes',
-]);
-
 /**
  * High-speed in-memory search, filter, and Method A synergy scoring engine.
  */
@@ -611,7 +602,6 @@ export class CardSearchEngine {
   private readonly subtypesLowers: string[];
   private readonly oracleLowers: string[];
   private readonly cardById: Map<string, CompactCard>;
-  private readonly basicLandsByName: Record<string, CompactCard>;
   private readonly isPreSortedByEdhrec: boolean;
   private readonly matchIndices: Int32Array;
   private readonly cardScores: Float64Array;
@@ -642,7 +632,6 @@ export class CardSearchEngine {
     const oracleLowers = new Array<string>(len);
     let extraThemesByIndex: Map<number, string[]> | null = null;
     const cardById = new Map<string, CompactCard>();
-    const basicLandsByName: Record<string, CompactCard> = {};
     let preSorted = true;
     let prevRank: number | null = null;
     let prevName = '';
@@ -704,13 +693,6 @@ export class CardSearchEngine {
       oracleLowers[i] = oracleText.length === 0 ? '' : oracleText.toLowerCase();
 
       cardById.set(card.id, card);
-      if (
-        card.maxCopies === null &&
-        CANONICAL_BASIC_LAND_NAMES.has(name) &&
-        !basicLandsByName[name]
-      ) {
-        basicLandsByName[name] = card;
-      }
     }
 
     this.cards = indexedCards;
@@ -726,7 +708,6 @@ export class CardSearchEngine {
     this.subtypesLowers = subtypesLowers;
     this.oracleLowers = oracleLowers;
     this.cardById = cardById;
-    this.basicLandsByName = basicLandsByName;
     this.isPreSortedByEdhrec = preSorted;
     this.matchIndices = new Int32Array(len);
     this.cardScores = new Float64Array(len);
@@ -1051,10 +1032,6 @@ export class CardSearchEngine {
       if (found) out[normalized] = found;
     }
     return out;
-  }
-
-  getBasicLands(): Record<string, CompactCard> {
-    return { ...this.basicLandsByName };
   }
 
   private buildMatchedReasonsForCard(

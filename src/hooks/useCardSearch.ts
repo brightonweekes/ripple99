@@ -22,7 +22,6 @@ export interface UseCardSearchReturn {
   syncStatus: SyncStatusPayload;
   filter: SearchFilter;
   searchResult: SearchResponsePayload | null;
-  basicLands: Record<string, CompactCard>;
   isSearching: boolean;
   updateFilter: (patch: Partial<SearchFilter>, options?: { immediate?: boolean }) => void;
   resetFilters: () => void;
@@ -86,7 +85,6 @@ export function useCardSearch(): UseCardSearchReturn {
   const [syncStatus, setSyncStatus] = useState<SyncStatusPayload>(INITIAL_SYNC_STATUS);
   const [filter, setFilter] = useState<SearchFilter>(DEFAULT_SEARCH_FILTER);
   const [searchResult, setSearchResult] = useState<SearchResponsePayload | null>(null);
-  const [basicLands, setBasicLands] = useState<Record<string, CompactCard>>({});
   const [isSearching, setIsSearching] = useState<boolean>(false);
 
   const workerRef = useRef<Worker | null>(null);
@@ -177,9 +175,6 @@ export function useCardSearch(): UseCardSearchReturn {
           resolver(msg.payload);
         }
       } else if (msg.type === 'RESOLVE_CARDS_RESULT') {
-        if (Object.keys(msg.basicLands).length > 0) {
-          setBasicLands(msg.basicLands);
-        }
         const resolver = pendingResolvesRef.current.get(msg.requestId);
         if (resolver) {
           pendingResolvesRef.current.delete(msg.requestId);
@@ -367,7 +362,6 @@ export function useCardSearch(): UseCardSearchReturn {
     syncStatus,
     filter,
     searchResult,
-    basicLands,
     isSearching,
     updateFilter,
     resetFilters,

@@ -131,7 +131,6 @@ export function App() {
     syncStatus,
     filter,
     searchResult,
-    basicLands,
     isSearching,
     updateFilter,
     resetFilters,
@@ -176,7 +175,6 @@ export function App() {
     moveCardToSideboard,
     moveCardToMainboard,
     swapCard,
-    autoFillBasicLands,
     moveIllegalCardsToSideboard,
     renameDeck,
     setDeckDescription,
@@ -1567,7 +1565,6 @@ export function App() {
           analytics={analytics}
           totalDeckPriceUsd={totalDeckPriceUsd}
           combinedColorIdentity={combinedColorIdentity}
-          basicLands={basicLands}
           onRenameDeck={renameDeck}
           onChangeVisibility={setDeckVisibility}
           onChangeDescription={setDeckDescription}
@@ -1583,7 +1580,6 @@ export function App() {
           onAddToSideboard={addCardToSideboard}
           onRemoveOneSideboard={removeOneSideboardCard}
           onDeleteSideboard={deleteSideboardCard}
-          onAutoFillBasics={() => autoFillBasicLands(basicLands)}
           onMoveIllegalToSideboard={() =>
             moveIllegalCardsToSideboard(analytics.illegalColorCardIds)
           }

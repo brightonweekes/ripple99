@@ -67,15 +67,6 @@ const MANA_POOL_COLORS: readonly ManaPoolColor[] = ['W', 'U', 'B', 'R', 'G', 'C'
 const RE_MANA_TOKEN = /\{([^}]+)\}/g;
 const RE_ADD_LINE = /\badd\b[^.\n]*/gi;
 
-const BASIC_COLOR_TO_LAND: Readonly<Record<ManaPoolColor, string>> = {
-  W: 'Plains',
-  U: 'Island',
-  B: 'Swamp',
-  R: 'Mountain',
-  G: 'Forest',
-  C: 'Wastes',
-};
-
 function createEmptyColorDist(): ColorDistribution {
   return { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 };
 }
@@ -380,74 +371,4 @@ export function computeDeckAnalytics(deck: DeckDraft): DeckAnalyticsReport {
     issues,
     isCommanderLegal100,
   };
-}
-
-/**
- * Computes how many of each legal basic land to add so the deck reaches `targetTotal` (100),
- * distributed proportionally by the deck's colored mana pip demand using Hamilton apportionment.
- */
-export function computeBasicLandAutoFill(
-  deck: DeckDraft,
-  basicLands: Record<string, CompactCard>,
-  targetTotal = 100,
-): Array<{ card: CompactCard; addQuantity: number }> {
-  const analytics = computeDeckAnalytics(deck);
-  const slotsNeeded = Math.max(0, targetTotal - analytics.totalCount);
-  if (slotsNeeded === 0) return [];
-
-  const identity = getCombinedColorIdentity(deck.commanders);
-  let targetColors: ManaPoolColor[] = [];
-
-  if (deck.commanders.length > 0) {
-    targetColors = identity.length > 0 ? [...identity] : ['C'];
-  } else {
-    const activePipColors = (['W', 'U', 'B', 'R', 'G'] as ManaColor[]).filter(
-      (c) => analytics.pipCounts[c] > 0,
-    );
-    targetColors = activePipColors.length > 0 ? activePipColors : ['W', 'U', 'B', 'R', 'G'];
-  }
-
-  const candidates: Array<{ color: ManaPoolColor; card: CompactCard; weight: number }> = [];
-  for (const col of targetColors) {
-    const landName = BASIC_COLOR_TO_LAND[col];
-    const card = basicLands[landName];
-    if (card) {
-      candidates.push({ color: col, card, weight: analytics.pipCounts[col] });
-    }
-  }
-
-  if (candidates.length === 0) return [];
-
-  const totalWeight = candidates.reduce((acc, item) => acc + item.weight, 0);
-  const useEqualWeights = totalWeight <= 0;
-  const effectiveDenominator = useEqualWeights ? candidates.length : totalWeight;
-
-  const allocations = candidates.map((item) => {
-    const w = useEqualWeights ? 1 : item.weight;
-    const exact = (slotsNeeded * w) / effectiveDenominator;
-    const base = Math.floor(exact);
-    return {
-      card: item.card,
-      addQuantity: base,
-      remainder: exact - base,
-      weight: w,
-    };
-  });
-
-  let distributed = allocations.reduce((acc, a) => acc + a.addQuantity, 0);
-  const byRemainder = [...allocations].sort(
-    (a, b) => b.remainder - a.remainder || b.weight - a.weight,
-  );
-
-  let idx = 0;
-  while (distributed < slotsNeeded && byRemainder.length > 0) {
-    const pick = byRemainder[idx % byRemainder.length]!;
-    pick.addQuantity += 1;
-    distributed += 1;
-    idx += 1;
-  }
-
-  return allocations
-    .filter((a) => a.addQuantity > 0)
-    .map(({ card, addQuantity }) => ({ card, addQuantity }));
 }

@@ -19,7 +19,6 @@ import {
   Unlock,
   Upload,
   Users,
-  Wand2,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -61,7 +60,6 @@ interface DeckWorkspaceProps {
   analytics: DeckAnalyticsReport;
   totalDeckPriceUsd: number;
   combinedColorIdentity: ManaColor[];
-  basicLands: Record<string, CompactCard>;
   onRenameDeck: (name: string) => void;
   onChangeVisibility?: (visibility: DeckVisibility) => void;
   onChangeDescription?: (description: string) => void;
@@ -77,7 +75,6 @@ interface DeckWorkspaceProps {
   onAddToSideboard: (card: CompactCard) => void;
   onRemoveOneSideboard: (cardId: string) => void;
   onDeleteSideboard: (cardId: string) => void;
-  onAutoFillBasics: () => void;
   onMoveIllegalToSideboard: () => void;
   onQuickFilterRole: (role: FunctionalRole | 'lands') => void;
   onOpenDeckManager: (tab: 'decks' | 'import-export' | 'share') => void;
@@ -85,18 +82,6 @@ interface DeckWorkspaceProps {
   onChooseCommander: () => void;
   onInspectCard: (card: CompactCard) => void;
 }
-
-const BASIC_LAND_ORDER: ReadonlyArray<{
-  name: string;
-  color: ManaPoolColor;
-}> = [
-  { name: 'Plains', color: 'W' },
-  { name: 'Island', color: 'U' },
-  { name: 'Swamp', color: 'B' },
-  { name: 'Mountain', color: 'R' },
-  { name: 'Forest', color: 'G' },
-  { name: 'Wastes', color: 'C' },
-] as const;
 
 const COLOR_BAR_META: Readonly<
   Record<ManaPoolColor, { label: string; pipBar: string; sourceBar: string }>
@@ -189,7 +174,6 @@ export function DeckWorkspace({
   analytics,
   totalDeckPriceUsd,
   combinedColorIdentity,
-  basicLands,
   onRenameDeck,
   onChangeVisibility,
   onChangeDescription,
@@ -205,7 +189,6 @@ export function DeckWorkspace({
   onAddToSideboard,
   onRemoveOneSideboard,
   onDeleteSideboard,
-  onAutoFillBasics,
   onMoveIllegalToSideboard,
   onQuickFilterRole,
   onOpenDeckManager,
@@ -308,13 +291,6 @@ export function DeckWorkspace({
       analytics.pipCounts[c] > 0 ||
       analytics.sourceCounts[c] > 0,
   );
-
-  const visibleBasicLands = BASIC_LAND_ORDER.filter((b) => {
-    if (!basicLands[b.name]) return false;
-    if (deck.commanders.length === 0) return true;
-    if (b.color === 'C') return combinedColorIdentity.length === 0 || (deck.mainboard[basicLands[b.name]!.id]?.quantity ?? 0) > 0;
-    return combinedColorIdentity.includes(b.color);
-  });
 
   const canPair = deck.commanders.length === 1 && canHaveSecondCommander(deck.commanders[0]!);
   const currentVisibility: DeckVisibility = deck.visibility ?? 'private';
@@ -547,7 +523,7 @@ export function DeckWorkspace({
         </section>
       )}
 
-      {/* Command Zone + Basic Land Station */}
+      {/* Command Zone + Mana Curve */}
       <div className="grid gap-4 lg:grid-cols-[1.2fr_1fr]">
         {/* Command Zone Panel */}
         <section className="rounded-2xl border border-amber-500/30 bg-slate-900/60 p-4">
@@ -664,82 +640,7 @@ export function DeckWorkspace({
           )}
         </section>
 
-        {/* Basic Land Quick-Station */}
-        <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-200">
-                Basic Land Station
-              </h2>
-              <p className="text-[11px] text-slate-400">
-                {analytics.landCount} total lands in deck
-              </p>
-            </div>
-
-            {analytics.totalCount < 100 && (
-              <button
-                type="button"
-                onClick={onAutoFillBasics}
-                disabled={Object.keys(basicLands).length === 0}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/20 px-2.5 py-1 text-xs font-semibold text-emerald-200 ring-1 ring-emerald-400/40 transition hover:bg-emerald-500/30 disabled:opacity-40"
-              >
-                <Wand2 className="h-3.5 w-3.5" />
-                Auto-Fill Basics to 100 (+{100 - analytics.totalCount})
-              </button>
-            )}
-          </div>
-
-          {visibleBasicLands.length === 0 ? (
-            <p className="text-xs text-slate-500">
-              Basic lands become quick-adjustable once the card catalog finishes loading.
-            </p>
-          ) : (
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {visibleBasicLands.map((item) => {
-                const landCard = basicLands[item.name]!;
-                const qty = deck.mainboard[landCard.id]?.quantity ?? 0;
-                return (
-                  <div
-                    key={item.name}
-                    className="flex items-center justify-between gap-1.5 rounded-xl border border-slate-800 bg-slate-950/80 px-2.5 py-2 text-xs"
-                  >
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <ManaSymbolBadge symbol={item.color} size="xs" />
-                      <span className="truncate font-medium text-slate-200">{item.name}</span>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => onRemoveOneCard(landCard.id)}
-                        disabled={qty === 0}
-                        aria-label={`Remove ${item.name}`}
-                        className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-30"
-                      >
-                        <Minus className="h-3.5 w-3.5" />
-                      </button>
-                      <span className="w-5 text-center font-mono font-bold text-slate-100">
-                        {qty}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => onAddCard(landCard)}
-                        aria-label={`Add ${item.name}`}
-                        className="rounded p-0.5 text-slate-300 hover:bg-slate-800 hover:text-amber-300"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      </div>
-
-      {/* Analytics Row: Mana Curve, Color Pip vs Sources, Role Checklists */}
-      <div className="grid gap-4 lg:grid-cols-3">
-        {/* 1. Mana Curve */}
+        {/* Mana Curve */}
         <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-200">
@@ -795,8 +696,11 @@ export function DeckWorkspace({
             })}
           </div>
         </section>
+      </div>
 
-        {/* 2. Color Pip Demand vs Mana Production Sources */}
+      {/* Analytics Row: Color Pip vs Sources, Role Checklists */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        {/* 1. Color Pip Demand vs Mana Production Sources */}
         <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-200">
@@ -848,7 +752,7 @@ export function DeckWorkspace({
           </div>
         </section>
 
-        {/* 3. Role Benchmarks (click to search catalog for missing roles) */}
+        {/* 2. Role Benchmarks (click to search catalog for missing roles) */}
         <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-200">

@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  computeBasicLandAutoFill,
-  computeDeckAnalytics,
-} from '../deck/deckAnalytics.js';
+import { computeDeckAnalytics } from '../deck/deckAnalytics.js';
 import type { CompactCard } from '../types/card.js';
 import type { DeckDraft } from '../types/deck.js';
 
@@ -218,50 +215,7 @@ describe('deckAnalytics', () => {
     expect(report.issues.some((i) => i.type === 'copy-limit')).toBe(true);
   });
 
-  it('auto-fills basic lands to 100 proportionally to colored mana pip demand', () => {
-    const cmd = makeCard({
-      id: 'cmd',
-      name: 'Azorius Cmd',
-      manaCost: '{W}{U}',
-      cmc: 2,
-      colorIdentity: ['W', 'U'],
-      isCommanderEligible: true,
-    });
-    const heavyBlue = makeCard({
-      id: 'u-spell',
-      name: 'Cryptic Command',
-      manaCost: '{1}{U}{U}{U}',
-      cmc: 4,
-      typeLine: 'Instant',
-      colorIdentity: ['U'],
-    });
-    const deck = makeDraft({
-      commanders: [cmd],
-      mainboard: {
-        [heavyBlue.id]: { card: heavyBlue, quantity: 1 },
-      },
-    });
-    // Total cards so far = 2 -> need 98 basic lands
-    // Pips: W = 1, U = 4 (ratio 20% W, 80% U -> ~20 Plains, ~78 Island)
-    const basics: Record<string, CompactCard> = {
-      Plains: makeCard({ id: 'plains', name: 'Plains', typeLine: 'Basic Land — Plains', manaCost: '', cmc: 0, maxCopies: null }),
-      Island: makeCard({ id: 'island', name: 'Island', typeLine: 'Basic Land — Island', manaCost: '', cmc: 0, maxCopies: null }),
-      Swamp: makeCard({ id: 'swamp', name: 'Swamp', typeLine: 'Basic Land — Swamp', manaCost: '', cmc: 0, maxCopies: null }),
-    };
-
-    const plan = computeBasicLandAutoFill(deck, basics, 100);
-    const totalAdded = plan.reduce((acc, p) => acc + p.addQuantity, 0);
-    expect(totalAdded).toBe(98);
-
-    const plainsPlan = plan.find((p) => p.card.name === 'Plains');
-    const islandPlan = plan.find((p) => p.card.name === 'Island');
-    expect(plainsPlan).toBeDefined();
-    expect(islandPlan).toBeDefined();
-    expect(islandPlan!.addQuantity).toBeGreaterThan(plainsPlan!.addQuantity);
-    expect(plan.some((p) => p.card.name === 'Swamp')).toBe(false);
-  });
-
-  it('handles empty decks, legal 100-card decks, MDFCs, special mana pips, fetchland sources, and auto-fill edge cases', () => {
+  it('handles empty decks, legal 100-card decks, MDFCs, special mana pips, and fetchland sources', () => {
     // 1. Empty deck divide-by-zero guards & missing-commander warning
     const emptyReport = computeDeckAnalytics(makeDraft());
     expect(emptyReport.averageCmc).toBe(0);
@@ -384,22 +338,5 @@ describe('deckAnalytics', () => {
     expect(complexReport.sourceCounts.U).toBeGreaterThanOrEqual(2);
     expect(complexReport.sourceCounts.R).toBe(1); // from City of Brass WUBRG fallback only
     expect(complexReport.typeCounts.Creature).toBe(1); // Artifact Creature prioritizes Creature
-
-    // 4. computeBasicLandAutoFill: slotsNeeded === 0, colorless -> Wastes, equal weights when 0 pips, missing basics
-    const wastes = makeCard({ id: 'wastes', name: 'Wastes', typeLine: 'Basic Land', manaCost: '', cmc: 0, maxCopies: null });
-    const plains = makeCard({ id: 'plains', name: 'Plains', typeLine: 'Basic Land — Plains', manaCost: '', cmc: 0, maxCopies: null });
-    const colorlessCmd = makeCard({ id: 'koz', name: 'Kozilek', colorIdentity: [], isCommanderEligible: true });
-
-    expect(computeBasicLandAutoFill(makeDraft({ commanders: [cmd], mainboard: { [forest.id]: { card: forest, quantity: 99 } } }), { Forest: forest }, 100)).toEqual([]);
-    expect(computeBasicLandAutoFill(makeDraft({ commanders: [colorlessCmd] }), { Wastes: wastes }, 10)).toEqual([
-      { card: wastes, addQuantity: 9 },
-    ]);
-    // Colored commander with 0 colored pips splits evenly across its colors
-    const zeroPipWb = makeCard({ id: 'wb', name: 'Colorless Cost WB', manaCost: '{3}', colorIdentity: ['W', 'G'], isCommanderEligible: true });
-    const evenPlan = computeBasicLandAutoFill(makeDraft({ commanders: [zeroPipWb] }), { Plains: plains, Forest: forest }, 11);
-    expect(evenPlan.reduce((s, p) => s + p.addQuantity, 0)).toBe(10);
-    expect(evenPlan.map((p) => p.addQuantity).sort()).toEqual([5, 5]);
-    // Missing basic lands returns []
-    expect(computeBasicLandAutoFill(makeDraft({ commanders: [cmd] }), {}, 10)).toEqual([]);
   });
 });
