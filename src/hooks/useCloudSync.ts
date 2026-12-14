@@ -4,6 +4,7 @@ import {
   CloudSyncEngine,
   isUntouchedStarterDeck,
   type ConflictResolution,
+  type SyncErrorRecord,
   type SyncRunResult,
 } from '../cloud/syncEngine.js';
 import { humanizeCloudError } from '../cloud/validation.js';
@@ -165,6 +166,16 @@ export async function hydrateCloudDeckToClonedDraft(
     createdAt: now,
     updatedAt: now,
   };
+}
+
+function formatSyncErrorMessage(error: SyncErrorRecord): string {
+  const scopeLabel =
+    error.kind === 'deck' || error.kind === 'pull-decks'
+      ? 'Deck sync'
+      : error.kind === 'collection' || error.kind === 'pull-collections'
+        ? 'Collection sync'
+        : 'Card list sync';
+  return `${scopeLabel}: ${error.message}`;
 }
 
 function mergeConflicts(
@@ -446,7 +457,8 @@ export class CloudSyncController {
       this.conflictDismissed = false;
     }
 
-    const nextError = nonOfflineErrors.length > 0 ? nonOfflineErrors[0]!.message : null;
+    const nextError =
+      nonOfflineErrors.length > 0 ? formatSyncErrorMessage(nonOfflineErrors[0]!) : null;
     const syncedNow =
       nonOfflineErrors.length === 0 &&
       result.errors.length === 0 &&
@@ -642,7 +654,8 @@ export class CloudSyncController {
         );
         const merged = mergeConflicts(remaining, result.conflicts);
         const nonOfflineErrors = result.errors.filter((e) => !e.isOffline);
-        const nextError = nonOfflineErrors.length > 0 ? nonOfflineErrors[0]!.message : null;
+        const nextError =
+          nonOfflineErrors.length > 0 ? formatSyncErrorMessage(nonOfflineErrors[0]!) : null;
         const syncedNow =
           nonOfflineErrors.length === 0 &&
           result.errors.length === 0 &&

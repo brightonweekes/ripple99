@@ -305,7 +305,7 @@ export async function pullChunkedCollections(
   } catch (err) {
     const classified = classifySyncError(err);
     result.errors.push({
-      kind: 'pull-cardlists',
+      kind: 'pull-collections',
       code: classified.code,
       message: classified.message,
       isOffline: classified.isOffline,
@@ -372,7 +372,7 @@ export async function pullChunkedCollections(
       } catch (err) {
         const classified = classifySyncError(err);
         result.errors.push({
-          kind: 'pull-cardlists',
+          kind: 'pull-collections',
           id: cloud.id,
           code: classified.code,
           message: classified.message,
@@ -466,14 +466,70 @@ export async function pushChunkedCollections(
 
   for (const col of eligible) {
     try {
-      // 1. Push dirty chunks first (skipping chunk writes if collection is tombstoned)
-      if (!col.deletedAt) {
-        const dirtyStates = await db.collectionChunkState
-          .where('collectionId')
-          .equals(col.id)
-          .filter((s) => s.dirty === 1)
-          .toArray();
+      const dirtyStates = !col.deletedAt
+        ? await db.collectionChunkState
+            .where('collectionId')
+            .equals(col.id)
+            .filter((s) => s.dirty === 1)
+            .toArray()
+        : [];
 
+      // 0. For brand-new collections with dirty chunks, create the parent `/collections/{id}`
+      // header first so chunk transactions always see an existing, owner-verified parent doc.
+      if (!col.deletedAt && (col.revision ?? 0) === 0 && dirtyStates.length > 0) {
+        const initialCol = (await db.collections.get(col.id)) ?? col;
+        const initialHeader = collectionToCloudHeader(initialCol, uid, normalizedHandle);
+        const initialPushRes = await provider.pushCollectionHeader(initialHeader, 0);
+
+        if (initialPushRes.status === 'synced') {
+          await db.collections.put({
+            ...initialCol,
+            ownerUid: uid,
+            ownerHandle: normalizedHandle || initialPushRes.record.ownerHandle,
+            revision: initialPushRes.record.revision,
+            syncStatus: 'pending',
+            cloudUpdatedAt: initialPushRes.record.updatedAt,
+          });
+        } else {
+          const serverHeader = initialPushRes.serverRecord;
+          const isTrivialHeaderDiff =
+            !initialCol.deletedAt &&
+            !serverHeader.deletedAt &&
+            initialCol.name === serverHeader.name &&
+            initialCol.visibility === serverHeader.visibility &&
+            initialCol.countsAsOwned === serverHeader.countsAsOwned;
+
+          if (isTrivialHeaderDiff) {
+            await db.collections.put({
+              ...initialCol,
+              ownerUid: uid,
+              ownerHandle: normalizedHandle || serverHeader.ownerHandle,
+              revision: serverHeader.revision,
+              syncStatus: 'pending',
+              cloudUpdatedAt: serverHeader.updatedAt,
+            });
+          } else {
+            const conflictedLocal: CollectionRecord = {
+              ...initialCol,
+              ownerUid: initialCol.ownerUid ?? uid,
+              ownerHandle: initialCol.ownerHandle ?? normalizedHandle,
+              syncStatus: 'conflict',
+            };
+            await db.collections.put(conflictedLocal);
+            result.conflicts.push({
+              kind: 'collection',
+              id: initialCol.id,
+              localRecord: conflictedLocal,
+              cloudRecord: serverHeader,
+              detectedAt: new Date().toISOString(),
+            });
+            continue;
+          }
+        }
+      }
+
+      // 1. Push dirty chunks (skipping chunk writes if collection is tombstoned)
+      if (!col.deletedAt) {
         for (const state of dirtyStates) {
           const bucketItems = await db.collectionItems
             .where('[collectionId+bucket]')
@@ -604,14 +660,15 @@ export async function pushChunkedCollections(
     } catch (err) {
       const classified = classifySyncError(err);
       const nextStatus: SyncStatus = classified.isOffline ? 'pending' : 'error';
+      const latestCol = (await db.collections.get(col.id)) ?? col;
       await db.collections.put({
-        ...col,
-        ownerUid: col.ownerUid ?? uid,
-        ownerHandle: col.ownerHandle ?? normalizedHandle,
+        ...latestCol,
+        ownerUid: latestCol.ownerUid ?? uid,
+        ownerHandle: latestCol.ownerHandle ?? normalizedHandle,
         syncStatus: nextStatus,
       });
       const errRec: SyncErrorRecord = {
-        kind: 'cardlist',
+        kind: 'collection',
         id: col.id,
         code: classified.code,
         message: classified.message,

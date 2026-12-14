@@ -89,7 +89,13 @@ export interface CloudSyncEngineOptions extends SyncCardLookupCallbacks {
 }
 
 export interface SyncErrorRecord {
-  kind: 'deck' | 'cardlist' | 'pull-decks' | 'pull-cardlists';
+  kind:
+    | 'deck'
+    | 'cardlist'
+    | 'collection'
+    | 'pull-decks'
+    | 'pull-cardlists'
+    | 'pull-collections';
   id?: string;
   code: string;
   message: string;

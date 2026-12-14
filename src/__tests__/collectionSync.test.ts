@@ -1,4 +1,6 @@
 import 'fake-indexeddb/auto';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   mergeChunkItemsLWW,
@@ -419,5 +421,94 @@ describe('Chunked Collection Cloud Sync (CRDT LWW multi-device merge)', () => {
     );
     const allLaptopCols = await listCollections(laptopDb);
     expect(allLaptopCols.some((c) => c.name.includes('(Local Copy)'))).toBe(true);
+  });
+
+  it('creates parent collection header before pushing chunks (avoiding Firestore parent-missing permission-denied) and preserves revision on mid-sync chunk failure', async () => {
+    const cloud = createInMemoryCloudProvider();
+    const callOrder: string[] = [];
+    let failNextChunk = false;
+
+    const origPushHeader = cloud.pushCollectionHeader!;
+    const origPushChunk = cloud.pushCollectionChunk!;
+
+    cloud.pushCollectionHeader = async (col, expectedRev) => {
+      callOrder.push(`header:${expectedRev}`);
+      return origPushHeader(col, expectedRev);
+    };
+    cloud.pushCollectionChunk = async (chunk, expectedRev) => {
+      callOrder.push(`chunk:${chunk.bucket}:${expectedRev}`);
+      // Enforce real Firestore security constraint: parent header must already exist
+      if (!cloud.collections.has(chunk.collectionId)) {
+        const err = new Error('Missing or insufficient permissions.') as Error & { code: string };
+        err.code = 'permission-denied';
+        throw err;
+      }
+      if (failNextChunk) {
+        failNextChunk = false;
+        const err = new Error('Transient chunk write error.') as Error & { code: string };
+        err.code = 'permission-denied';
+        throw err;
+      }
+      return origPushChunk(chunk, expectedRev);
+    };
+
+    const engine = new CloudSyncEngine({
+      provider: cloud,
+      db: phoneDb,
+      resolveCardsByIds: async () => ({}),
+    });
+
+    // 1. Brand-new collection with cards: header (rev 0->1) -> chunk -> final header (rev 1->2)
+    const binder = await createCollection({ name: 'Trade Binder', kind: 'trade' }, phoneDb);
+    await upsertCollectionItem(
+      binder.id,
+      { oracleId: 'ora-sol', name: 'Sol Ring', quantityDelta: 2, priceUsd: 1.5 },
+      phoneDb,
+    );
+
+    const firstSync = await engine.syncAll('uid-alice', 'alice');
+    expect(firstSync.errors).toEqual([]);
+    expect(firstSync.pushedCount).toBe(1);
+    expect(callOrder[0]).toBe('header:0');
+    expect(callOrder[1]).toMatch(/^chunk:\d+:0$/);
+    expect(callOrder[2]).toBe('header:1');
+
+    const cloudHeader = cloud.collections.get(binder.id)!;
+    const cloudChunk = Array.from(cloud.chunks.values())[0]!;
+    expect(cloudHeader.revision).toBe(2);
+    expect(cloudHeader.updatedAt >= cloudChunk.updatedAt).toBe(true);
+    expect((await getCollection(binder.id, phoneDb))?.syncStatus).toBe('synced');
+
+    // 2. Mid-sync chunk error on a second new collection preserves created header revision (1)
+    // and reports kind: 'collection', then succeeds cleanly on retry without re-creating rev 0.
+    const secondBinder = await createCollection({ name: 'Foil Binder', kind: 'collection' }, phoneDb);
+    await upsertCollectionItem(
+      secondBinder.id,
+      { oracleId: 'ora-ring', name: 'The One Ring', quantityDelta: 1, priceUsd: 60 },
+      phoneDb,
+    );
+
+    failNextChunk = true;
+    const failedPush = await engine.pushPending('uid-alice', 'alice');
+    expect(failedPush.errors).toHaveLength(1);
+    expect(failedPush.errors[0]?.kind).toBe('collection');
+    expect(failedPush.errors[0]?.code).toBe('permission-denied');
+
+    const afterFail = await getCollection(secondBinder.id, phoneDb);
+    expect(afterFail?.syncStatus).toBe('error');
+    expect(afterFail?.revision).toBe(1);
+
+    const retryPush = await engine.pushPending('uid-alice', 'alice');
+    expect(retryPush.errors).toEqual([]);
+    expect(retryPush.pushedCount).toBe(1);
+    expect((await getCollection(secondBinder.id, phoneDb))?.syncStatus).toBe('synced');
+    expect((await getCollection(secondBinder.id, phoneDb))?.revision).toBe(2);
+  });
+
+  it('guards missing collection parent and allows owner chunk get in firestore.rules', () => {
+    const rules = readFileSync(path.join(process.cwd(), 'firestore.rules'), 'utf8');
+    expect(rules).toMatch(/function canReadCollectionParent\(collectionId\)\s*\{\s*return exists\(collectionParentPath\(collectionId\)\)/);
+    expect(rules).toMatch(/match \/chunks\/\{bucketId\}\s*\{[\s\S]*allow get:\s*if\s*\(\s*isVerified\(\)\s*&&\s*\(resource == null \|\| resource\.data\.ownerUid == request\.auth\.uid\)\s*\)\s*\|\|\s*canReadCollectionParent\(collectionId\);/);
+    expect(rules).toMatch(/match \/chunks\/\{bucketId\}\s*\{[\s\S]*allow list:\s*if\s*canReadCollectionParent\(collectionId\);/);
   });
 });

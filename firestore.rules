@@ -528,8 +528,11 @@ service cloud.firestore {
         && isTimestampString(data.updatedAt);
     }
 
-    function canReadCollectionParent(collectionId) {
-      let parent = get(/databases/$(database)/documents/collections/$(collectionId)).data;
+    function collectionParentPath(collectionId) {
+      return /databases/$(database)/documents/collections/$(collectionId);
+    }
+
+    function canReadCollectionData(parent) {
       return parent.visibility in ['public', 'link']
         || (isVerified() && parent.ownerUid == request.auth.uid)
         || (
@@ -543,6 +546,11 @@ service cloud.firestore {
           && parent.visibility == 'friends'
           && isAcceptedFriend(request.auth.uid, parent.ownerUid)
         );
+    }
+
+    function canReadCollectionParent(collectionId) {
+      return exists(collectionParentPath(collectionId))
+        && canReadCollectionData(get(collectionParentPath(collectionId)).data);
     }
 
     // -------------------------------------------------------------------------
@@ -675,9 +683,18 @@ service cloud.firestore {
         && resource.data.ownerUid == request.auth.uid;
 
       match /chunks/{bucketId} {
-        allow get, list: if canReadCollectionParent(collectionId);
+        allow get: if (
+            isVerified()
+            && (resource == null || resource.data.ownerUid == request.auth.uid)
+          )
+          || canReadCollectionParent(collectionId);
+        allow list: if canReadCollectionParent(collectionId);
         allow create: if isVerified()
           && request.resource.data.ownerUid == request.auth.uid
+          && (
+            !exists(collectionParentPath(collectionId))
+            || get(collectionParentPath(collectionId)).data.ownerUid == request.auth.uid
+          )
           && isValidCollectionChunkDoc(collectionId, bucketId, request.resource.data);
         allow update: if isVerified()
           && resource != null
