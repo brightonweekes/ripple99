@@ -7,7 +7,6 @@ import {
   Coins,
   DollarSign,
   RotateCcw,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -631,15 +630,12 @@ export function BudgetSwapsModal({
                                     {cand.reasons.map((reason) => (
                                       <span
                                         key={reason}
-                                        className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] ${
+                                        className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] ${
                                           reason.startsWith('Fits ')
                                             ? 'bg-violet-500/20 text-violet-200 ring-1 ring-violet-400/35'
                                             : 'bg-slate-800/90 text-slate-300'
                                         }`}
                                       >
-                                        {reason.startsWith('Fits ') && (
-                                          <Sparkles className="h-2.5 w-2.5" />
-                                        )}
                                         {reason}
                                       </span>
                                     ))}

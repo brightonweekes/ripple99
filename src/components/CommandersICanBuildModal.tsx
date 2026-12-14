@@ -1,4 +1,4 @@
-import { Compass, Crown, Loader2, Play, Sparkles, X } from 'lucide-react';
+import { Compass, Crown, Loader2, Play, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { THEME_BY_ID } from '../config/searchConfig.js';
 import type { CompactCard } from '../types/card.js';
@@ -307,8 +307,7 @@ export function CommandersICanBuildModal({
 
                     {/* Metrics & Roles */}
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                      <span className="inline-flex items-center gap-1 rounded-md border border-violet-500/35 bg-violet-500/15 px-2 py-0.5 font-semibold text-violet-200">
-                        <Sparkles className="h-3 w-3" />
+                      <span className="rounded-md border border-violet-500/35 bg-violet-500/15 px-2 py-0.5 font-semibold text-violet-200">
                         {cand.ownedSynergyCount} Owned Synergies
                       </span>
                       <span className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-300">

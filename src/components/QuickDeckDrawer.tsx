@@ -9,9 +9,9 @@ import {
   Lock,
   Minus,
   Plus,
-  Sparkles,
   Trash2,
   Unlock,
+  Waves,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -278,7 +278,7 @@ export function QuickDeckDrawer({
                   }}
                   className="inline-flex items-center gap-1 rounded-md bg-violet-500/20 px-2 py-1 text-[11px] font-semibold text-violet-200 ring-1 ring-violet-400/40 hover:bg-violet-500/30"
                 >
-                  <Sparkles className="h-3 w-3" />
+                  <Waves className="h-3 w-3" />
                   Match Ripple
                 </button>
               )}

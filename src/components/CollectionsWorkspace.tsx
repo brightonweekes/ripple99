@@ -17,7 +17,6 @@ import {
   ScanLine,
   Search,
   Settings2,
-  Sparkles,
   Trash2,
   Upload,
   X,
@@ -1133,9 +1132,8 @@ export function CollectionsWorkspace({
                         {item.treatmentLabels?.slice(0, 2).map((label) => (
                           <span
                             key={label}
-                            className="inline-flex items-center gap-0.5 text-[10px] text-violet-300"
+                            className="text-[10px] text-violet-300"
                           >
-                            <Sparkles className="h-2.5 w-2.5" />
                             {label}
                           </span>
                         ))}

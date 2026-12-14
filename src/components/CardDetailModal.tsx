@@ -7,8 +7,8 @@ import {
   FlipHorizontal2,
   Minus,
   Plus,
-  Sparkles,
   Users,
+  Waves,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -368,7 +368,7 @@ export function CardDetailModal({
                     title="Build a Ripple mix around this card (Starters, Payoffs & Hidden Gems)"
                     className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-violet-100 transition hover:bg-violet-500/25"
                   >
-                    <Sparkles className="h-3.5 w-3.5 text-violet-300" />
+                    <Waves className="h-3.5 w-3.5 text-violet-300" />
                     Find Similar
                   </button>
                 )}
@@ -449,7 +449,7 @@ export function CardDetailModal({
               <div className="rounded-xl border border-violet-500/30 bg-violet-950/25 p-3">
                 <div className="mb-1.5 flex items-center justify-between text-xs">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-violet-200">
-                    <Sparkles className="h-3.5 w-3.5" />
+                    <Waves className="h-3.5 w-3.5" />
                     Ripple Match
                   </span>
                   <span className="rounded bg-violet-500/30 px-2 py-0.5 font-mono text-[11px] font-bold text-violet-100">

@@ -20,7 +20,6 @@ import {
   RefreshCw,
   ScanLine,
   ShieldAlert,
-  Sparkles,
   SwitchCamera,
   Trash2,
   Volume2,
@@ -324,9 +323,8 @@ export function ScannerResultPanel({
               {selectedPrinting.treatmentLabels.map((label) => (
                 <span
                   key={label}
-                  className="inline-flex items-center gap-1 rounded-md border border-violet-500/40 bg-violet-500/15 px-2 py-0.5 text-[10px] font-semibold text-violet-200"
+                  className="inline-flex items-center rounded-md border border-violet-500/40 bg-violet-500/15 px-2 py-0.5 text-[10px] font-semibold text-violet-200"
                 >
-                  <Sparkles className="h-2.5 w-2.5" />
                   {label}
                 </span>
               ))}

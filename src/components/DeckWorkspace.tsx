@@ -14,11 +14,11 @@ import {
   Minus,
   Plus,
   Share2,
-  Sparkles,
   Trash2,
   Unlock,
   Upload,
   Users,
+  Waves,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -546,7 +546,7 @@ export function DeckWorkspace({
                     onClick={onMatchSynergy}
                     className="inline-flex items-center gap-1 rounded-lg bg-violet-500/20 px-2.5 py-1 text-xs font-semibold text-violet-200 ring-1 ring-violet-400/40 hover:bg-violet-500/30"
                   >
-                    <Sparkles className="h-3.5 w-3.5" />
+                    <Waves className="h-3.5 w-3.5" />
                     Match Ripple
                   </button>
 

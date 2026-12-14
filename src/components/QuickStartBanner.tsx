@@ -1,4 +1,4 @@
-import { Sparkles, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { useState } from 'react';
 import type { CompactCard, ManaColor } from '../types/card.js';
 import type { WorkspaceTab } from '../types/deck.js';
@@ -135,8 +135,7 @@ export function QuickStartBanner({
     >
       <div className="relative flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-amber-500/25 bg-gradient-to-r from-slate-900/95 via-slate-900/90 to-violet-950/35 px-3.5 py-2.5 pr-10 shadow-sm">
         <div className="flex flex-wrap items-center gap-2.5 text-xs">
-          <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/15 px-2.5 py-0.5 font-bold text-amber-200">
-            <Sparkles className="h-3 w-3 text-amber-300" />
+          <span className="inline-flex items-center rounded-full border border-amber-400/35 bg-amber-500/15 px-2.5 py-0.5 font-bold text-amber-200">
             Build Decks, Not Piles
           </span>
           <span className="text-slate-300">

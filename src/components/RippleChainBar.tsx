@@ -3,7 +3,6 @@ import {
   EyeOff,
   Gem,
   Layers,
-  Sparkles,
   Waves,
   X,
   Zap,
@@ -159,7 +158,7 @@ export function RippleChainBar({
 
         <div className="flex items-center gap-2.5 text-[11px]">
           <span className="hidden items-center gap-1 text-slate-400 md:inline-flex">
-            <Sparkles className="h-3 w-3 text-violet-400" />
+            <Waves className="h-3 w-3 text-violet-400" />
             {activeModeMeta.shortDesc}
           </span>
 

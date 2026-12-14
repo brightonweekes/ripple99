@@ -4,9 +4,9 @@ import {
   ChevronRight,
   Crown,
   RotateCcw,
-  Sparkles,
   Tag,
   Users,
+  Waves,
   X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -305,7 +305,7 @@ export function FilterSidebar({
       <section className="space-y-2">
         <div className="flex items-center justify-between">
           <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-violet-300">
-            <Sparkles className="h-3.5 w-3.5" />
+            <Waves className="h-3.5 w-3.5" />
             Ripple Themes &amp; Mechanics
           </h2>
           {(filter.themes.length > 0 || filter.themeQuery) && (

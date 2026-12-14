@@ -4,7 +4,7 @@ import {
   Crown,
   Link2,
   Loader2,
-  Sparkles,
+  Waves,
   X,
 } from 'lucide-react';
 import { useEffect, useId } from 'react';
@@ -195,7 +195,7 @@ export function SharedDeckBanner({
               {sharedDeck.synergyThemes.length > 0 && (
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-1.5 text-[11px] font-semibold text-violet-200">
-                    <Sparkles className="h-3.5 w-3.5 text-violet-300" />
+                    <Waves className="h-3.5 w-3.5 text-violet-300" />
                     <span>Ripple Themes</span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">

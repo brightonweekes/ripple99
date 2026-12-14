@@ -11,11 +11,11 @@ import {
   Loader2,
   RefreshCw,
   Send,
-  Sparkles,
   Trash2,
   UserCheck,
   UserPlus,
   Users,
+  Waves,
   X,
 } from 'lucide-react';
 import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
@@ -192,7 +192,7 @@ function FriendDeckCard({
 
       {visibleThemes.length > 0 && (
         <div className="mt-2 flex flex-wrap items-center gap-1">
-          <Sparkles className="h-3 w-3 shrink-0 text-violet-300" aria-hidden="true" />
+          <Waves className="h-3 w-3 shrink-0 text-violet-300" aria-hidden="true" />
           {visibleThemes.map((themeId) => (
             <span
               key={themeId}

@@ -11,8 +11,8 @@ import {
   RefreshCw,
   ScanLine,
   Search,
-  Sparkles,
   Users,
+  Waves,
   X,
 } from 'lucide-react';
 import { useEffect, useRef } from 'react';
@@ -218,7 +218,7 @@ export function HeaderBar({
                   title="Explore Ripple — Starters, Payoffs & Hidden Gems"
                   className="inline-flex h-5 shrink-0 items-center gap-1 rounded-md bg-violet-500/20 px-1.5 text-[11px] font-medium text-violet-200 ring-1 ring-violet-400/40 transition hover:bg-violet-500/30"
                 >
-                  <Sparkles className="h-3 w-3 text-violet-300" />
+                  <Waves className="h-3 w-3 text-violet-300" />
                   <span className="hidden sm:inline md:hidden 2xl:inline">Ripple</span>
                 </button>
 

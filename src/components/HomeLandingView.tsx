@@ -7,7 +7,6 @@ import {
   LayoutDashboard,
   Plus,
   Search,
-  Sparkles,
   Users,
   X,
 } from 'lucide-react';
@@ -745,7 +744,6 @@ export function HomeLandingView({
       >
         {!selectedCard ? (
           <div className="flex min-h-[220px] flex-col items-center justify-center gap-2 text-center">
-            <Sparkles className="h-6 w-6 text-violet-300" />
             <p className="text-sm font-medium text-slate-200">
               {syncReady
                 ? 'Search any card or click a Commander above to see its top synergies.'
