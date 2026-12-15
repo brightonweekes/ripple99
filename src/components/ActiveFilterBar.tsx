@@ -1,11 +1,28 @@
 import type { ReactNode } from 'react';
-import { FileText, Grid2X2, LayoutGrid, SlidersHorizontal, X } from 'lucide-react';
+import {
+  ArrowDownAZ,
+  ArrowDownWideNarrow,
+  ArrowDownZA,
+  ArrowUpNarrowWide,
+  FileText,
+  Grid2X2,
+  LayoutGrid,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import { PARTNER_TYPE_LABELS, RARITY_BY_ID, ROLE_BY_ID } from '../config/searchConfig.js';
 import { formatCmcEqualValues } from '../search/cmcFilter.js';
 import { formatRippleThemeLabel, RIPPLE_MODE_META } from '../search/rippleEngine.js';
 import type { ViewMode } from '../types/deck.js';
 import { ALL_OWNED_COLLECTION_ID, type CollectionRecord } from '../types/collection.js';
-import type { SearchFilter, SearchResponsePayload, SortOption } from '../types/search.js';
+import {
+  getDefaultSortDirection,
+  resolveSortDirection,
+  type SearchFilter,
+  type SearchResponsePayload,
+  type SortDirection,
+  type SortOption,
+} from '../types/search.js';
 import { ColorIdentityBadges, ManaSymbolBadge } from './ManaSymbol.js';
 
 interface ActiveFilterBarProps {
@@ -25,6 +42,28 @@ interface FilterChip {
   label: string;
   content?: ReactNode;
   onRemove: () => void;
+}
+
+function getSortDirectionLabel(
+  sortBy: SortOption,
+  sortDirection: SortDirection,
+  hasActiveRipple: boolean,
+): string {
+  switch (sortBy) {
+    case 'edhrec':
+      if (hasActiveRipple) {
+        return sortDirection === 'desc' ? 'Highest Ripple first' : 'Lowest Ripple first';
+      }
+      return sortDirection === 'desc' ? 'Most popular first' : 'Least popular first';
+    case 'synergy':
+      return sortDirection === 'desc' ? 'Highest Ripple score first' : 'Lowest Ripple score first';
+    case 'cmc':
+      return sortDirection === 'asc' ? 'Low to high' : 'High to low';
+    case 'price':
+      return sortDirection === 'asc' ? 'Low to high' : 'High to low';
+    case 'name':
+      return sortDirection === 'asc' ? 'A to Z' : 'Z to A';
+  }
 }
 
 export function ActiveFilterBar({
@@ -219,6 +258,18 @@ export function ActiveFilterBar({
   }
 
   const activeSidebarFilterCount = chips.filter((chip) => chip.key !== 'query').length;
+  const hasActiveRipple = Boolean(
+    filter.themeQuery.trim() ||
+      filter.themes.length > 0 ||
+      (filter.rippleSeedIds?.length ?? 0) > 0,
+  );
+  const sortDirection = resolveSortDirection(filter.sortBy, filter.sortDirection);
+  const isReversedSort = sortDirection !== getDefaultSortDirection(filter.sortBy);
+  const sortDirectionLabel = getSortDirectionLabel(
+    filter.sortBy,
+    sortDirection,
+    hasActiveRipple,
+  );
 
   const rangeStart = searchResult?.rangeStart ?? 0;
   const shownCountLabel =
@@ -286,20 +337,57 @@ export function ActiveFilterBar({
           </div>
 
           <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5 sm:gap-2 lg:flex-none">
-            <select
-              aria-label="Sort cards"
-              value={filter.sortBy}
-              onChange={(e) => onUpdateFilter({ sortBy: e.target.value as SortOption })}
-              className="h-8 min-w-0 flex-1 truncate rounded-lg border border-slate-800 bg-slate-900 px-2 text-xs text-slate-200 outline-none focus:border-amber-400 sm:flex-none sm:px-2.5"
-            >
-              <option value="edhrec">Sort: EDHREC / Ripple</option>
-              <option value="synergy">Sort: Ripple Score</option>
-              <option value="cmc-asc">Sort: Mana Value Low → High</option>
-              <option value="cmc-desc">Sort: Mana Value High → Low</option>
-              <option value="price-asc">Sort: Price Low → High</option>
-              <option value="price-desc">Sort: Price High → Low</option>
-              <option value="name-asc">Sort: Name A → Z</option>
-            </select>
+            <div className="flex min-w-0 flex-1 items-center gap-1 sm:flex-none">
+              <select
+                aria-label="Sort cards"
+                value={filter.sortBy}
+                onChange={(e) => {
+                  const nextSortBy = e.target.value as SortOption;
+                  onUpdateFilter({
+                    sortBy: nextSortBy,
+                    sortDirection: getDefaultSortDirection(nextSortBy),
+                  });
+                }}
+                className="h-8 min-w-0 flex-1 truncate rounded-lg border border-slate-800 bg-slate-900 px-2 text-xs text-slate-200 outline-none focus:border-amber-400 sm:flex-none sm:px-2.5"
+              >
+                <option value="edhrec">Sort: EDHREC / Ripple</option>
+                <option value="synergy">Sort: Ripple Score</option>
+                <option value="cmc">Sort: Mana Value</option>
+                <option value="price">Sort: Price</option>
+                <option value="name">Sort: Alphabetical</option>
+              </select>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateFilter({
+                    sortDirection: sortDirection === 'asc' ? 'desc' : 'asc',
+                  })
+                }
+                data-testid="catalog-sort-direction-button"
+                data-sort-direction={sortDirection}
+                title={`${sortDirectionLabel} — Reverse sort order`}
+                aria-label={`Reverse sort order (${sortDirectionLabel})`}
+                aria-pressed={isReversedSort}
+                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition outline-none focus:border-amber-400 ${
+                  isReversedSort
+                    ? 'border-amber-400/50 bg-amber-500/10 text-amber-200 hover:border-amber-400/80'
+                    : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-amber-400/60 hover:text-amber-200'
+                }`}
+              >
+                {filter.sortBy === 'name' ? (
+                  sortDirection === 'asc' ? (
+                    <ArrowDownAZ className="h-3.5 w-3.5" />
+                  ) : (
+                    <ArrowDownZA className="h-3.5 w-3.5" />
+                  )
+                ) : sortDirection === 'asc' ? (
+                  <ArrowUpNarrowWide className="h-3.5 w-3.5" />
+                ) : (
+                  <ArrowDownWideNarrow className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </div>
 
             <div
               role="group"

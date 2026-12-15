@@ -1014,12 +1014,16 @@ export function App() {
 
   const handleChooseCommander = useCallback(() => {
     updateFilter(
-      getChooseCommanderFilter({ sortBy: filter.sortBy, pageSize: filter.pageSize }),
+      getChooseCommanderFilter({
+        sortBy: filter.sortBy,
+        sortDirection: filter.sortDirection,
+        pageSize: filter.pageSize,
+      }),
       { immediate: true },
     );
     setActiveTab('search');
     window.scrollTo?.({ top: 0, behavior: 'smooth' });
-  }, [filter.pageSize, filter.sortBy, updateFilter]);
+  }, [filter.pageSize, filter.sortBy, filter.sortDirection, updateFilter]);
 
   const handleFindSimilar = useCallback(
     (card: CompactCard) => {

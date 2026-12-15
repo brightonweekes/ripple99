@@ -48,7 +48,8 @@ describe('Progressive Catalog Loading (96-card auto-load batches, 480-card pages
 
     const priceFilter = {
       ...DEFAULT_SEARCH_FILTER,
-      sortBy: 'price-asc' as const,
+      sortBy: 'price' as const,
+      sortDirection: 'asc' as const,
       page: 1,
       pageSize: CATALOG_BATCH_SIZE,
     };

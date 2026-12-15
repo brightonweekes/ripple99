@@ -12,14 +12,27 @@ export type CmcOperator = '=' | '<=' | '>=' | '<' | '>';
 export type RippleMode = 'all' | 'enablers' | 'payoffs' | 'hidden-gems';
 export type CollectionFilterMode = 'off' | 'in' | 'not-in';
 export type CommanderAnalyzerMode = 'owned-commanders' | 'discover-unowned';
-export type SortOption =
-  | 'edhrec'
-  | 'synergy'
-  | 'cmc-asc'
-  | 'cmc-desc'
-  | 'price-asc'
-  | 'price-desc'
-  | 'name-asc';
+export type SortOption = 'edhrec' | 'synergy' | 'cmc' | 'price' | 'name';
+export type SortDirection = 'asc' | 'desc';
+
+export function getDefaultSortDirection(sortBy: SortOption): SortDirection {
+  switch (sortBy) {
+    case 'edhrec':
+    case 'synergy':
+      return 'desc';
+    case 'cmc':
+    case 'price':
+    case 'name':
+      return 'asc';
+  }
+}
+
+export function resolveSortDirection(
+  sortBy: SortOption,
+  sortDirection?: SortDirection,
+): SortDirection {
+  return sortDirection ?? getDefaultSortDirection(sortBy);
+}
 
 export interface SearchFilter {
   query: string;
@@ -46,6 +59,7 @@ export interface SearchFilter {
   collectionFilterMode?: CollectionFilterMode;
   collectionIds?: string[];
   sortBy: SortOption;
+  sortDirection?: SortDirection;
   page: number;
   pageSize: number;
 }

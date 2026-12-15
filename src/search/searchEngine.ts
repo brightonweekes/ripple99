@@ -14,15 +14,17 @@ import {
   type ManaColor,
   type SerializedCompactCard,
 } from '../types/card.js';
-import type {
-  AnalyzeBuildCommandersRequest,
-  AnalyzeBuildCommandersResponse,
-  BudgetSwapScanRequest,
-  BudgetSwapScanResponse,
-  ScoredCardMatch,
-  SearchChunkResponsePayload,
-  SearchFilter,
-  SearchResponsePayload,
+import {
+  resolveSortDirection,
+  type AnalyzeBuildCommandersRequest,
+  type AnalyzeBuildCommandersResponse,
+  type BudgetSwapScanRequest,
+  type BudgetSwapScanResponse,
+  type ScoredCardMatch,
+  type SearchChunkResponsePayload,
+  type SearchFilter,
+  type SearchResponsePayload,
+  type SortDirection,
 } from '../types/search.js';
 import { ALL_OWNED_COLLECTION_ID } from '../types/collection.js';
 import {
@@ -490,9 +492,11 @@ export function parseThemeIntent(
   };
 }
 
-function compareEdhrec(a: CompactCard, b: CompactCard): number {
+function compareEdhrec(a: CompactCard, b: CompactCard, mostPopularFirst = true): number {
   if (a.edhrecRank !== null && b.edhrecRank !== null) {
-    if (a.edhrecRank !== b.edhrecRank) return a.edhrecRank - b.edhrecRank;
+    if (a.edhrecRank !== b.edhrecRank) {
+      return mostPopularFirst ? a.edhrecRank - b.edhrecRank : b.edhrecRank - a.edhrecRank;
+    }
   } else if (a.edhrecRank !== null) {
     return -1;
   } else if (b.edhrecRank !== null) {
@@ -517,39 +521,39 @@ function compareCardIndices(
   cardScores: Float64Array,
   hasThemeScores: boolean,
   sortBy: SearchFilter['sortBy'],
+  sortDirection: SortDirection,
 ): number {
   const cardA = cards[idxA]!;
   const cardB = cards[idxB]!;
+  const desc = sortDirection === 'desc';
   let cmp = 0;
 
   switch (sortBy) {
     case 'synergy':
       if (hasThemeScores) {
-        const scoreDiff = cardScores[idxB]! - cardScores[idxA]!;
+        const scoreDiff = desc
+          ? cardScores[idxB]! - cardScores[idxA]!
+          : cardScores[idxA]! - cardScores[idxB]!;
         if (scoreDiff !== 0) return scoreDiff;
+      }
+      cmp = compareEdhrec(cardA, cardB, desc);
+      break;
+    case 'cmc':
+      if (cardA.cmc !== cardB.cmc) {
+        return desc ? cardB.cmc - cardA.cmc : cardA.cmc - cardB.cmc;
       }
       cmp = compareEdhrec(cardA, cardB);
       break;
-    case 'cmc-asc':
-      if (cardA.cmc !== cardB.cmc) return cardA.cmc - cardB.cmc;
-      cmp = compareEdhrec(cardA, cardB);
+    case 'price':
+      cmp = compareNullablePrice(cardA.priceUsd, cardB.priceUsd, desc) || compareEdhrec(cardA, cardB);
       break;
-    case 'cmc-desc':
-      if (cardA.cmc !== cardB.cmc) return cardB.cmc - cardA.cmc;
-      cmp = compareEdhrec(cardA, cardB);
-      break;
-    case 'price-asc':
-      cmp = compareNullablePrice(cardA.priceUsd, cardB.priceUsd, false) || compareEdhrec(cardA, cardB);
-      break;
-    case 'price-desc':
-      cmp = compareNullablePrice(cardA.priceUsd, cardB.priceUsd, true) || compareEdhrec(cardA, cardB);
-      break;
-    case 'name-asc':
+    case 'name':
       cmp = cardA.name < cardB.name ? -1 : cardA.name > cardB.name ? 1 : 0;
+      if (desc) cmp = -cmp;
       break;
     case 'edhrec':
     default:
-      cmp = compareEdhrec(cardA, cardB);
+      cmp = compareEdhrec(cardA, cardB, desc);
       break;
   }
 
@@ -613,6 +617,7 @@ interface CachedCatalogSearch {
   sortedPrefix: number;
   hasSynergyScores: boolean;
   effectiveSortBy: SearchFilter['sortBy'];
+  effectiveSortDirection: SortDirection;
   themeMatcher: PreparedThemeMatcher | null;
   rippleMatcher: RippleMatcher | null;
   rippleIdx: RippleIndex | null;
@@ -645,6 +650,7 @@ function buildFilterCacheKey(filter: SearchFilter): string {
     collectionFilterMode: filter.collectionFilterMode ?? 'off',
     collectionIds: filter.collectionIds ?? [],
     sortBy: filter.sortBy,
+    sortDirection: resolveSortDirection(filter.sortBy, filter.sortDirection),
   });
 }
 
@@ -1191,7 +1197,10 @@ export class CardSearchEngine {
       : null;
     const alreadySorted =
       totalMatches === 0 ||
-      (this.isPreSortedByEdhrec && filter.sortBy === 'edhrec' && !computed.useSynergySort);
+      (this.isPreSortedByEdhrec &&
+        filter.sortBy === 'edhrec' &&
+        !computed.useSynergySort &&
+        computed.effectiveSortDirection === 'desc');
 
     const cache: CachedCatalogSearch = {
       filterKey,
@@ -1200,6 +1209,7 @@ export class CardSearchEngine {
       sortedPrefix: alreadySorted ? totalMatches : 0,
       hasSynergyScores: computed.hasSynergyScores,
       effectiveSortBy: computed.effectiveSortBy,
+      effectiveSortDirection: computed.effectiveSortDirection,
       themeMatcher: computed.themeMatcher,
       rippleMatcher: computed.rippleMatcher,
       rippleIdx: computed.rippleIdx,
@@ -1222,6 +1232,7 @@ export class CardSearchEngine {
         scores,
         cache.hasSynergyScores,
         cache.effectiveSortBy,
+        cache.effectiveSortDirection,
       );
 
     if (cache.sortedPrefix === 0 && endIdx <= TOP_K_HEAP_LIMIT && totalMatches > endIdx * 4) {
@@ -1385,6 +1396,7 @@ export class CardSearchEngine {
     hasSynergyScores: boolean;
     useSynergySort: boolean;
     effectiveSortBy: SearchFilter['sortBy'];
+    effectiveSortDirection: SortDirection;
     themeMatcher: PreparedThemeMatcher | null;
     rippleMatcher: RippleMatcher | null;
     rippleIdx: RippleIndex | null;
@@ -1722,12 +1734,14 @@ export class CardSearchEngine {
 
     const hasSynergyScores = themeMatcher !== null || rippleMatcher !== null;
     const effectiveSortBy: SearchFilter['sortBy'] = useSynergySort ? 'synergy' : filter.sortBy;
+    const effectiveSortDirection = resolveSortDirection(effectiveSortBy, filter.sortDirection);
 
     return {
       totalMatches: matchCount,
       hasSynergyScores,
       useSynergySort,
       effectiveSortBy,
+      effectiveSortDirection,
       themeMatcher,
       rippleMatcher,
       rippleIdx,
@@ -1742,6 +1756,7 @@ export class CardSearchEngine {
       hasSynergyScores,
       useSynergySort,
       effectiveSortBy,
+      effectiveSortDirection,
       themeMatcher,
       rippleMatcher,
       rippleIdx,
@@ -1755,9 +1770,23 @@ export class CardSearchEngine {
     const endIdx = Math.min(totalMatches, startIdx + pageSize);
 
     // 6. Select / Sort matching indices (skip sorting when already pre-sorted by EDHREC rank)
-    if (totalMatches > 0 && (!this.isPreSortedByEdhrec || filter.sortBy !== 'edhrec' || useSynergySort)) {
+    if (
+      totalMatches > 0 &&
+      (!this.isPreSortedByEdhrec ||
+        filter.sortBy !== 'edhrec' ||
+        useSynergySort ||
+        effectiveSortDirection !== 'desc')
+    ) {
       const cmp = (idxA: number, idxB: number): number =>
-        compareCardIndices(idxA, idxB, this.cards, this.cardScores, hasSynergyScores, effectiveSortBy);
+        compareCardIndices(
+          idxA,
+          idxB,
+          this.cards,
+          this.cardScores,
+          hasSynergyScores,
+          effectiveSortBy,
+          effectiveSortDirection,
+        );
 
       if (endIdx <= TOP_K_HEAP_LIMIT && totalMatches > endIdx * 4) {
         selectTopCardIndicesInPlace(this.matchIndices, totalMatches, endIdx, cmp);

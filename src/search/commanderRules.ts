@@ -186,17 +186,19 @@ export function getCompatiblePartnerFilter(
  * `'synergy'` sort back to `'edhrec'`, and preserves explicit sort/pageSize.
  */
 export function getChooseCommanderFilter(
-  current?: Pick<SearchFilter, 'sortBy' | 'pageSize'>,
+  current?: Pick<SearchFilter, 'sortBy' | 'sortDirection' | 'pageSize'>,
 ): SearchFilter {
-  const sortBy =
-    current?.sortBy && current.sortBy !== 'synergy'
-      ? current.sortBy
-      : DEFAULT_SEARCH_FILTER.sortBy;
+  const keepCurrentSort = Boolean(current?.sortBy && current.sortBy !== 'synergy');
+  const sortBy = keepCurrentSort ? current!.sortBy : DEFAULT_SEARCH_FILTER.sortBy;
+  const sortDirection = keepCurrentSort
+    ? current?.sortDirection
+    : DEFAULT_SEARCH_FILTER.sortDirection;
 
   return {
     ...DEFAULT_SEARCH_FILTER,
     commanderOnly: true,
     sortBy,
+    ...(sortDirection !== undefined ? { sortDirection } : {}),
     pageSize: current?.pageSize ?? DEFAULT_SEARCH_FILTER.pageSize,
   };
 }

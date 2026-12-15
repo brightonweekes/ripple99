@@ -59,7 +59,8 @@ describe('CardSearchEngine against real 32,000+-card Commander catalog', () => {
         cmcOperator: '<=',
         cmcValue: 3,
         maxPriceUsd: 10,
-        sortBy: 'price-asc',
+        sortBy: 'price',
+        sortDirection: 'asc',
       }),
     );
     engine.search(
@@ -88,7 +89,8 @@ describe('CardSearchEngine against real 32,000+-card Commander catalog', () => {
       cmcOperator: '<=',
       cmcValue: 3,
       maxPriceUsd: 10,
-      sortBy: 'price-asc',
+      sortBy: 'price',
+      sortDirection: 'asc',
     });
     const complexRes = engine.search(complexFilter);
     expect(complexRes.totalMatches).toBeGreaterThan(20);
@@ -266,7 +268,8 @@ describe('CardSearchEngine against real 32,000+-card Commander catalog', () => {
       withFilter({
         roles: ['removal'],
         maxPriceUsd: 1,
-        sortBy: 'price-asc',
+        sortBy: 'price',
+        sortDirection: 'asc',
         pageSize: 20,
       }),
     );
@@ -346,8 +349,8 @@ describe('CardSearchEngine against real 32,000+-card Commander catalog', () => {
     expect(resolved['does not exist card 999']).toBeUndefined();
   });
 
-  it('includes restored Reserved List staples and sorts price-desc correctly (BUG-001)', () => {
-    const priceDesc = engine.search(withFilter({ sortBy: 'price-desc', pageSize: 15 }));
+  it('includes restored Reserved List staples and sorts price descending correctly (BUG-001)', () => {
+    const priceDesc = engine.search(withFilter({ sortBy: 'price', sortDirection: 'desc', pageSize: 15 }));
 
     // Strictly non-increasing prices at top of catalog
     for (let i = 1; i < priceDesc.matches.length; i++) {
@@ -459,26 +462,29 @@ describe('CardSearchEngine against real 32,000+-card Commander catalog', () => {
       .slice(0, 600);
     const sliceEngine = new CardSearchEngine(slice);
 
-    const sortModes: SearchFilter['sortBy'][] = [
-      'synergy',
-      'edhrec',
-      'price-asc',
-      'price-desc',
-      'cmc-asc',
-      'cmc-desc',
-      'name-asc',
+    const sortModes: Array<{ sortBy: SearchFilter['sortBy']; sortDirection: 'asc' | 'desc' }> = [
+      { sortBy: 'synergy', sortDirection: 'desc' },
+      { sortBy: 'synergy', sortDirection: 'asc' },
+      { sortBy: 'edhrec', sortDirection: 'desc' },
+      { sortBy: 'edhrec', sortDirection: 'asc' },
+      { sortBy: 'price', sortDirection: 'asc' },
+      { sortBy: 'price', sortDirection: 'desc' },
+      { sortBy: 'cmc', sortDirection: 'asc' },
+      { sortBy: 'cmc', sortDirection: 'desc' },
+      { sortBy: 'name', sortDirection: 'asc' },
+      { sortBy: 'name', sortDirection: 'desc' },
     ];
 
-    for (const sortBy of sortModes) {
+    for (const { sortBy, sortDirection } of sortModes) {
       const page1 = sliceEngine.search(
-        withFilter({ colorIdentity, themeQuery: synergyQuery, sortBy, page: 1, pageSize: 20 }),
+        withFilter({ colorIdentity, themeQuery: synergyQuery, sortBy, sortDirection, page: 1, pageSize: 20 }),
       );
       const page2 = sliceEngine.search(
-        withFilter({ colorIdentity, themeQuery: synergyQuery, sortBy, page: 2, pageSize: 20 }),
+        withFilter({ colorIdentity, themeQuery: synergyQuery, sortBy, sortDirection, page: 2, pageSize: 20 }),
       );
       // pageSize=300 exceeds TOP_K_HEAP_LIMIT (256), exercising full subarray sort
       const full = sliceEngine.search(
-        withFilter({ colorIdentity, themeQuery: synergyQuery, sortBy, page: 1, pageSize: 300 }),
+        withFilter({ colorIdentity, themeQuery: synergyQuery, sortBy, sortDirection, page: 1, pageSize: 300 }),
       );
 
       expect(page1.totalMatches).toBe(full.totalMatches);
@@ -587,10 +593,13 @@ describe('CardSearchEngine against real 32,000+-card Commander catalog', () => {
     expect(synEngine.search(withFilter({ subtypes: ['Wizard', 'Goblin'] })).matches.map((m) => m.card.id).sort()).toEqual(['c1', 'c2']);
     expect(synEngine.search(withFilter({ excludeCardIds: ['c1', 'c2', 'c3', 'c4'] })).matches.map((m) => m.card.id)).toEqual(['c5']);
 
-    // Unsorted catalog sorts edhrecRank ascending with null last; priceUsd null sorts last in BOTH asc and desc
+    // Unsorted catalog sorts edhrecRank with null last in both directions; priceUsd null sorts last in BOTH asc and desc
     expect(synEngine.search(withFilter({ sortBy: 'edhrec' })).matches.map((m) => m.card.id)).toEqual(['c5', 'c2', 'c4', 'c3', 'c1']);
-    expect(synEngine.search(withFilter({ sortBy: 'price-asc' })).matches.at(-1)?.card.id).toBe('c2');
-    expect(synEngine.search(withFilter({ sortBy: 'price-desc' })).matches.at(-1)?.card.id).toBe('c2');
+    expect(synEngine.search(withFilter({ sortBy: 'edhrec', sortDirection: 'asc' })).matches.map((m) => m.card.id)).toEqual(['c3', 'c4', 'c2', 'c5', 'c1']);
+    expect(synEngine.search(withFilter({ sortBy: 'price', sortDirection: 'asc' })).matches.at(-1)?.card.id).toBe('c2');
+    expect(synEngine.search(withFilter({ sortBy: 'price', sortDirection: 'desc' })).matches.at(-1)?.card.id).toBe('c2');
+    expect(synEngine.search(withFilter({ sortBy: 'name', sortDirection: 'asc' })).matches.map((m) => m.card.id)).toEqual(['c5', 'c4', 'c3', 'c1', 'c2']);
+    expect(synEngine.search(withFilter({ sortBy: 'name', sortDirection: 'desc' })).matches.map((m) => m.card.id)).toEqual(['c2', 'c1', 'c3', 'c4', 'c5']);
 
     // Query edge cases: unclosed quote, empty quotes, whitespace, +1/+1 themeQuery with stop words
     expect(synEngine.search(withFilter({ query: '"whenever you' })).totalMatches).toBe(5);
@@ -687,7 +696,8 @@ describe('CardSearchEngine against real 32,000+-card Commander catalog', () => {
       cmcOperator: '=',
       cmcValue: null,
       cmcValues: [0, 2, 5, 6],
-      sortBy: 'cmc-desc',
+      sortBy: 'cmc',
+      sortDirection: 'desc',
       pageSize: 200,
     });
     const comboWithSixPlus = engine.search(comboWithSixPlusFilter);
@@ -708,7 +718,8 @@ describe('CardSearchEngine against real 32,000+-card Commander catalog', () => {
         cmcOperator: '=',
         cmcValue: null,
         cmcValues: [0, 2, 5],
-        sortBy: 'cmc-desc',
+        sortBy: 'cmc',
+        sortDirection: 'desc',
         pageSize: 200,
       }),
     );
@@ -725,7 +736,8 @@ describe('CardSearchEngine against real 32,000+-card Commander catalog', () => {
         cmcOperator: '=',
         cmcValue: null,
         cmcValues: [6],
-        sortBy: 'cmc-asc',
+        sortBy: 'cmc',
+        sortDirection: 'asc',
         pageSize: 50,
       }),
     );

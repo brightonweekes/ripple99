@@ -3,6 +3,7 @@ import type { CompactCard } from '../types/card.js';
 import {
   CATALOG_MAX_CARDS_PER_PAGE,
   DEFAULT_SEARCH_FILTER,
+  getDefaultSortDirection,
   type AnalyzeBuildCommandersRequest,
   type AnalyzeBuildCommandersResponse,
   type BudgetSwapScanRequest,
@@ -262,9 +263,18 @@ export function useCardSearch(): UseCardSearchReturn {
   const updateFilter = useCallback(
     (patch: Partial<SearchFilter>, options?: { immediate?: boolean }) => {
       setFilter((prev) => {
+        const nextSortBy = patch.sortBy ?? prev.sortBy;
+        const nextSortDirection =
+          patch.sortDirection !== undefined
+            ? patch.sortDirection
+            : patch.sortBy !== undefined && patch.sortBy !== prev.sortBy
+              ? getDefaultSortDirection(patch.sortBy)
+              : prev.sortDirection;
         const next: SearchFilter = {
           ...prev,
           ...patch,
+          sortBy: nextSortBy,
+          ...(nextSortDirection !== undefined ? { sortDirection: nextSortDirection } : {}),
           page: patch.page !== undefined ? patch.page : 1,
         };
 

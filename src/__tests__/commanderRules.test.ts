@@ -350,19 +350,22 @@ describe('commanderRules', () => {
 
     expect(
       getChooseCommanderFilter({
-        sortBy: 'price-desc',
+        sortBy: 'price',
+        sortDirection: 'desc',
         pageSize: 96,
       }),
     ).toEqual({
       ...DEFAULT_SEARCH_FILTER,
       commanderOnly: true,
-      sortBy: 'price-desc',
+      sortBy: 'price',
+      sortDirection: 'desc',
       pageSize: 96,
     });
 
     expect(
       getChooseCommanderFilter({
         sortBy: 'synergy',
+        sortDirection: 'asc',
         pageSize: 48,
       }),
     ).toEqual({
