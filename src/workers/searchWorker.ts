@@ -1,11 +1,13 @@
 import { clearCardCatalogCache, syncCardCatalog } from '../db/cardDb.js';
 import { CardSearchEngine } from '../search/searchEngine.js';
 import {
+  CATALOG_MAX_CARDS_PER_PAGE,
   DEFAULT_SEARCH_FILTER,
   type AnalyzeBuildCommandersRequest,
   type AnalyzeBuildCommandersResponse,
   type BudgetSwapScanRequest,
   type BudgetSwapScanResponse,
+  type SearchChunkResponsePayload,
   type SearchFilter,
   type SearchResponsePayload,
   type WorkerRequestMessage,
@@ -30,6 +32,25 @@ function createEmptySearchResult(requestId: number, filter: SearchFilter): Searc
     page: Math.max(1, filter.page),
     pageSize: Math.max(1, filter.pageSize),
     totalPages: 1,
+    executionTimeMs: 0,
+  };
+}
+
+function createEmptySearchChunkResult(
+  requestId: number,
+  filter: SearchFilter,
+  offset: number,
+  pageCapacity: number,
+): SearchChunkResponsePayload {
+  return {
+    requestId,
+    matches: [],
+    offset,
+    totalMatches: 0,
+    page: Math.max(1, filter.page),
+    totalPages: 1,
+    pageCapacity,
+    hasMoreInPage: false,
     executionTimeMs: 0,
   };
 }
@@ -59,7 +80,11 @@ export class SearchWorkerController {
   private engine: CardSearchEngine | null = null;
   private isInitializing = false;
   private hasInitError = false;
-  private pendingSearch: { requestId: number; filter: SearchFilter } | null = null;
+  private pendingSearch: {
+    requestId: number;
+    filter: SearchFilter;
+    pageCapacity?: number;
+  } | null = null;
   private pendingOneOffSearches: Array<{ requestId: number; filter: SearchFilter }> = [];
   private pendingBudgetSwaps: Array<{ requestId: number; request: BudgetSwapScanRequest }> = [];
   private pendingBuildCommanders: Array<{
@@ -158,11 +183,19 @@ export class SearchWorkerController {
       const initialSearch = this.pendingSearch ?? {
         requestId: 0,
         filter: DEFAULT_SEARCH_FILTER,
+        pageCapacity: CATALOG_MAX_CARDS_PER_PAGE,
       };
       this.pendingSearch = null;
       this.post({
         type: 'SEARCH_RESULT',
-        payload: nextEngine.search(initialSearch.filter, initialSearch.requestId),
+        payload:
+          initialSearch.pageCapacity !== undefined
+            ? nextEngine.searchCatalogPage(
+                initialSearch.filter,
+                initialSearch.requestId,
+                initialSearch.pageCapacity,
+              )
+            : nextEngine.search(initialSearch.filter, initialSearch.requestId),
       });
 
       const oneOffsToRun = this.pendingOneOffSearches;
@@ -259,12 +292,43 @@ export class SearchWorkerController {
             });
             return;
           }
-          this.pendingSearch = { requestId: msg.requestId, filter: msg.filter };
+          this.pendingSearch = {
+            requestId: msg.requestId,
+            filter: msg.filter,
+            pageCapacity: msg.pageCapacity,
+          };
           return;
         }
         this.post({
           type: 'SEARCH_RESULT',
-          payload: this.engine.search(msg.filter, msg.requestId),
+          payload:
+            msg.pageCapacity !== undefined
+              ? this.engine.searchCatalogPage(msg.filter, msg.requestId, msg.pageCapacity)
+              : this.engine.search(msg.filter, msg.requestId),
+        });
+        break;
+      case 'LOAD_MORE':
+        if (!this.engine) {
+          this.post({
+            type: 'SEARCH_CHUNK_RESULT',
+            payload: createEmptySearchChunkResult(
+              msg.requestId,
+              msg.filter,
+              msg.offset,
+              msg.pageCapacity,
+            ),
+          });
+          return;
+        }
+        this.post({
+          type: 'SEARCH_CHUNK_RESULT',
+          payload: this.engine.searchCatalogSlice(
+            msg.filter,
+            msg.requestId,
+            msg.offset,
+            msg.limit,
+            msg.pageCapacity,
+          ),
         });
         break;
       case 'ONEOFF_SEARCH':

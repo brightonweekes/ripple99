@@ -132,7 +132,9 @@ export function App() {
     filter,
     searchResult,
     isSearching,
+    isLoadingMore,
     updateFilter,
+    loadMore,
     resetFilters,
     forceResync,
     resolveCards,
@@ -1197,8 +1199,8 @@ export function App() {
 
   const handlePageChange = useCallback(
     (nextPage: number) => {
+      window.scrollTo?.(0, 0);
       updateFilter({ page: nextPage });
-      window.scrollTo({ top: 0, behavior: 'smooth' });
     },
     [updateFilter],
   );
@@ -1439,7 +1441,7 @@ export function App() {
           }}
         />
       ) : activeTab === 'search' ? (
-        <div className="mx-auto flex max-w-[1600px] items-start gap-5 px-4 py-4">
+        <div className="mx-auto flex max-w-[1600px] items-start gap-5 px-4 pb-4 pt-0 lg:py-4">
           <FilterSidebar
             filter={filter}
             commanders={deck.commanders}
@@ -1453,20 +1455,22 @@ export function App() {
 
           <main className="min-w-0 flex-1 space-y-3">
             {activeRippleProfile && (
-              <RippleChainBar
-                profile={activeRippleProfile}
-                mode={filter.rippleMode ?? 'all'}
-                activeThemes={filter.themes}
-                activeHookKey={filter.rippleHookKey ?? null}
-                hideDeckCards={hideDeckCardsInRipple}
-                deckCardCount={deckMainboardCards.length}
-                deckBalance={deckChainBalance}
-                onSelectMode={handleRippleModeChange}
-                onSelectHook={handleRippleHookChange}
-                onRemoveTheme={handleRemoveRippleTheme}
-                onToggleHideDeckCards={handleToggleHideDeckCardsInRipple}
-                onClearRipple={handleClearRipple}
-              />
+              <div className="pt-3 lg:pt-0">
+                <RippleChainBar
+                  profile={activeRippleProfile}
+                  mode={filter.rippleMode ?? 'all'}
+                  activeThemes={filter.themes}
+                  activeHookKey={filter.rippleHookKey ?? null}
+                  hideDeckCards={hideDeckCardsInRipple}
+                  deckCardCount={deckMainboardCards.length}
+                  deckBalance={deckChainBalance}
+                  onSelectMode={handleRippleModeChange}
+                  onSelectHook={handleRippleHookChange}
+                  onRemoveTheme={handleRemoveRippleTheme}
+                  onToggleHideDeckCards={handleToggleHideDeckCardsInRipple}
+                  onClearRipple={handleClearRipple}
+                />
+              </div>
             )}
 
             <ActiveFilterBar
@@ -1486,9 +1490,11 @@ export function App() {
               viewMode={viewMode}
               commanders={deck.commanders}
               enforceColorIdentity={deck.lockSearchToCommanderIdentity}
+              isLoadingMore={isLoadingMore}
               getCardQuantity={getCardQuantity}
               isCommander={isCommander}
               onPageChange={handlePageChange}
+              onLoadMore={loadMore}
               onInspectCard={setInspectedMatch}
               onAddCard={addCard}
               onRemoveOneCard={removeOneCard}

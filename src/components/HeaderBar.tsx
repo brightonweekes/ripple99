@@ -71,7 +71,31 @@ export function HeaderBar({
   onFindPartner,
   onClearCommanders,
 }: HeaderBarProps) {
+  const headerRef = useRef<HTMLElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el || typeof document === 'undefined') return;
+
+    const syncHeaderHeight = () => {
+      const height = Math.floor(el.getBoundingClientRect().height);
+      if (height > 0) {
+        document.documentElement.style.setProperty('--app-header-height', `${height}px`);
+      }
+    };
+
+    syncHeaderHeight();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(syncHeaderHeight);
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+
+    window.addEventListener('resize', syncHeaderHeight);
+    return () => window.removeEventListener('resize', syncHeaderHeight);
+  }, []);
 
   useEffect(() => {
     if (activeTab === 'home') return;
@@ -95,7 +119,10 @@ export function HeaderBar({
   const canPair = commanders.length === 1 && canHaveSecondCommander(commanders[0]!);
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/92 backdrop-blur">
+    <header
+      ref={headerRef}
+      className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/92 backdrop-blur"
+    >
       <div className="mx-auto grid max-w-[1600px] grid-cols-[auto_1fr] items-center px-3 sm:px-4 md:grid-cols-[auto_auto_1fr] md:gap-x-3 xl:grid-cols-[auto_auto_minmax(0,1fr)_auto]">
         {/* Zone A: Brand (locked left across all tabs) */}
         <div className="col-start-1 row-start-1 flex h-12 shrink-0 items-center gap-2 whitespace-nowrap md:h-14">

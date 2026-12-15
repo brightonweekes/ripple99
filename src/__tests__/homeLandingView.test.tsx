@@ -231,6 +231,51 @@ describe('HomeLandingView & Minimal Home Header', () => {
     expect(htmlNoFilters).not.toContain('data-testid="catalog-mobile-filters-count"');
   });
 
+  it('keeps Filters, Sort, and View mode inside a top-level sticky mobile bar beneath HeaderBar', () => {
+    const emptySearchResult: SearchResponsePayload = {
+      requestId: 1,
+      matches: [],
+      totalMatches: 42,
+      page: 1,
+      pageSize: 48,
+      totalPages: 1,
+      executionTimeMs: 0,
+    };
+
+    const html = renderToStaticMarkup(
+      <ActiveFilterBar
+        filter={{
+          ...DEFAULT_SEARCH_FILTER,
+          roles: ['ramp'],
+        }}
+        searchResult={emptySearchResult}
+        isSearching={false}
+        viewMode="compact"
+        onViewModeChange={() => {}}
+        onUpdateFilter={() => {}}
+        onResetFilters={() => {}}
+        onOpenMobileFilters={() => {}}
+      />,
+    );
+
+    // Sticky controls bar must be the root sibling element (not trapped inside a short wrapper)
+    expect(html.startsWith('<div data-testid="catalog-sticky-controls"')).toBe(true);
+    expect(html).toContain('sticky');
+    expect(html).toContain('--app-header-height');
+    expect(html).toContain('lg:static');
+
+    // Filters, Sort, and View mode all live inside the sticky bar before the chips block
+    const filtersIdx = html.indexOf('data-testid="catalog-mobile-filters-button"');
+    const sortIdx = html.indexOf('aria-label="Sort cards"');
+    const viewIdx = html.indexOf('aria-label="View mode"');
+    const chipIdx = html.indexOf('aria-label="Remove Role: Ramp filter"');
+    expect(filtersIdx).toBeGreaterThan(0);
+    expect(sortIdx).toBeGreaterThan(filtersIdx);
+    expect(viewIdx).toBeGreaterThan(sortIdx);
+    expect(chipIdx).toBeGreaterThan(viewIdx);
+    expect(html).toContain('aria-label="Compact visual grid" aria-pressed="true"');
+  });
+
   it('builds synergy filters properly for Commanders, colorless Commanders, and Non-Commanders', () => {
     const urCmd = makeCard({
       id: 'cmd-veyran',

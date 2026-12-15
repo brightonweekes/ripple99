@@ -142,7 +142,7 @@ export const CardTile = memo(function CardTile({
     return (
       <article
         onClick={() => onInspect(match)}
-        className="flex cursor-pointer flex-col gap-3 rounded-xl border border-slate-800 bg-slate-900/65 p-3 transition hover:border-amber-400/50 hover:bg-slate-900 sm:flex-row"
+        className="card-tile-virtual-detailed flex cursor-pointer flex-col gap-3 rounded-xl border border-slate-800 bg-slate-900/65 p-3 transition hover:border-amber-400/50 hover:bg-slate-900 sm:flex-row"
       >
         <div className="mtg-card-corners relative aspect-[5/7] w-36 shrink-0 self-center overflow-hidden bg-slate-950 sm:self-start">
           {displayImage ? (
@@ -235,7 +235,7 @@ export const CardTile = memo(function CardTile({
     return (
       <article
         onClick={() => onInspect(match)}
-        className="mtg-card-corners group relative cursor-pointer overflow-hidden border border-slate-800 bg-slate-950 transition hover:border-amber-400/60"
+        className="card-tile-virtual-compact mtg-card-corners group relative cursor-pointer overflow-hidden border border-slate-800 bg-slate-950 transition hover:border-amber-400/60"
       >
         <div className="mtg-card-corners relative aspect-[5/7] w-full overflow-hidden">
           {displayImage ? (
@@ -289,7 +289,7 @@ export const CardTile = memo(function CardTile({
   return (
     <article
       onClick={() => onInspect(match)}
-      className="group flex cursor-pointer flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/75 transition hover:border-amber-400/50 hover:bg-slate-900"
+      className="card-tile-virtual group flex cursor-pointer flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/75 transition hover:border-amber-400/50 hover:bg-slate-900"
     >
       <div className="mtg-card-corners relative aspect-[5/7] w-full overflow-hidden bg-slate-950">
         {displayImage ? (

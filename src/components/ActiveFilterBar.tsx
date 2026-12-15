@@ -220,140 +220,170 @@ export function ActiveFilterBar({
 
   const activeSidebarFilterCount = chips.filter((chip) => chip.key !== 'query').length;
 
+  const rangeStart = searchResult?.rangeStart ?? 0;
+  const shownCountLabel =
+    searchResult && rangeStart > 0 && searchResult.matches.length > 0
+      ? `${(rangeStart + 1).toLocaleString()}–${(rangeStart + searchResult.matches.length).toLocaleString()}`
+      : searchResult?.matches.length.toLocaleString();
+
+  const resultSummary = searchResult ? (
+    <>
+      Showing{' '}
+      <span className="font-semibold text-slate-100">
+        {shownCountLabel}
+      </span>{' '}
+      of{' '}
+      <span className="font-semibold text-slate-100">
+        {searchResult.totalMatches.toLocaleString()}
+      </span>{' '}
+      cards
+      {isSearching && (
+        <span className="font-mono text-slate-500"> (updating...)</span>
+      )}
+    </>
+  ) : (
+    <span>Loading card database...</span>
+  );
+
   return (
-    <div className="mb-4 space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-2.5">
-          {onOpenMobileFilters && (
-            <button
-              type="button"
-              onClick={onOpenMobileFilters}
-              aria-label="Open filters"
-              data-testid="catalog-mobile-filters-button"
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs font-semibold text-slate-200 transition hover:border-amber-400/60 hover:text-amber-200 lg:hidden"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5 text-amber-400" />
-              <span>Filters</span>
-              {activeSidebarFilterCount > 0 && (
-                <span
-                  data-testid="catalog-mobile-filters-count"
-                  className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-amber-500 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-slate-950"
-                >
-                  {activeSidebarFilterCount}
-                </span>
-              )}
-            </button>
-          )}
-
-          <div className="text-xs text-slate-400">
-            {searchResult ? (
-              <>
-                Showing{' '}
-                <span className="font-semibold text-slate-100">
-                  {searchResult.matches.length}
-                </span>{' '}
-                of{' '}
-                <span className="font-semibold text-slate-100">
-                  {searchResult.totalMatches.toLocaleString()}
-                </span>{' '}
-                cards
-                {isSearching && (
-                  <span className="font-mono text-slate-500"> (updating...)</span>
-                )}
-              </>
-            ) : (
-              <span>Loading card database...</span>
-            )}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label="Sort cards"
-            value={filter.sortBy}
-            onChange={(e) => onUpdateFilter({ sortBy: e.target.value as SortOption })}
-            className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-slate-200 outline-none focus:border-amber-400"
-          >
-            <option value="edhrec">Sort: EDHREC / Ripple</option>
-            <option value="synergy">Sort: Ripple Score</option>
-            <option value="cmc-asc">Sort: Mana Value Low → High</option>
-            <option value="cmc-desc">Sort: Mana Value High → Low</option>
-            <option value="price-asc">Sort: Price Low → High</option>
-            <option value="price-desc">Sort: Price High → Low</option>
-            <option value="name-asc">Sort: Name A → Z</option>
-          </select>
-
+    <>
+      <div
+        data-testid="catalog-sticky-controls"
+        className="sticky top-[var(--app-header-height,138px)] z-20 -mx-4 border-b border-slate-800/80 bg-slate-950/92 px-3 py-2 backdrop-blur sm:px-4 md:top-[var(--app-header-height,106px)] lg:static lg:mx-0 lg:border-b-0 lg:bg-transparent lg:px-0 lg:py-0 lg:backdrop-blur-none"
+      >
+        <div className="flex items-center justify-between gap-1.5 sm:gap-2.5">
           <div
-            role="group"
-            aria-label="View mode"
-            className="inline-flex rounded-lg border border-slate-800 bg-slate-900 p-0.5 text-xs"
+            className={
+              onOpenMobileFilters
+                ? 'flex shrink-0 items-center gap-2.5'
+                : 'hidden lg:flex lg:shrink-0 lg:items-center lg:gap-2.5'
+            }
           >
-            <button
-              type="button"
-              onClick={() => onViewModeChange('standard')}
-              title="Standard card grid"
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 transition ${
-                viewMode === 'standard'
-                  ? 'bg-slate-800 text-amber-200'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
+            {onOpenMobileFilters && (
+              <button
+                type="button"
+                onClick={onOpenMobileFilters}
+                aria-label="Open filters"
+                data-testid="catalog-mobile-filters-button"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs font-semibold text-slate-200 transition hover:border-amber-400/60 hover:text-amber-200 lg:hidden"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 text-amber-400" />
+                <span>Filters</span>
+                {activeSidebarFilterCount > 0 && (
+                  <span
+                    data-testid="catalog-mobile-filters-count"
+                    className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-amber-500 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-slate-950"
+                  >
+                    {activeSidebarFilterCount}
+                  </span>
+                )}
+              </button>
+            )}
+
+            <div className="hidden text-xs text-slate-400 lg:block">
+              {resultSummary}
+            </div>
+          </div>
+
+          <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5 sm:gap-2 lg:flex-none">
+            <select
+              aria-label="Sort cards"
+              value={filter.sortBy}
+              onChange={(e) => onUpdateFilter({ sortBy: e.target.value as SortOption })}
+              className="h-8 min-w-0 flex-1 truncate rounded-lg border border-slate-800 bg-slate-900 px-2 text-xs text-slate-200 outline-none focus:border-amber-400 sm:flex-none sm:px-2.5"
             >
-              <LayoutGrid className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Grid</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onViewModeChange('compact')}
-              title="Compact visual grid"
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 transition ${
-                viewMode === 'compact'
-                  ? 'bg-slate-800 text-amber-200'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
+              <option value="edhrec">Sort: EDHREC / Ripple</option>
+              <option value="synergy">Sort: Ripple Score</option>
+              <option value="cmc-asc">Sort: Mana Value Low → High</option>
+              <option value="cmc-desc">Sort: Mana Value High → Low</option>
+              <option value="price-asc">Sort: Price Low → High</option>
+              <option value="price-desc">Sort: Price High → Low</option>
+              <option value="name-asc">Sort: Name A → Z</option>
+            </select>
+
+            <div
+              role="group"
+              aria-label="View mode"
+              className="inline-flex h-8 shrink-0 items-center rounded-lg border border-slate-800 bg-slate-900 p-0.5 text-xs"
             >
-              <Grid2X2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Compact</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onViewModeChange('detailed')}
-              title="Detailed card & Oracle text view"
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 transition ${
-                viewMode === 'detailed'
-                  ? 'bg-slate-800 text-amber-200'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <FileText className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Text</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => onViewModeChange('standard')}
+                title="Standard card grid"
+                aria-label="Standard card grid"
+                aria-pressed={viewMode === 'standard'}
+                className={`inline-flex h-full items-center gap-1 rounded-md px-2 transition ${
+                  viewMode === 'standard'
+                    ? 'bg-slate-800 text-amber-200'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Grid</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onViewModeChange('compact')}
+                title="Compact visual grid"
+                aria-label="Compact visual grid"
+                aria-pressed={viewMode === 'compact'}
+                className={`inline-flex h-full items-center gap-1 rounded-md px-2 transition ${
+                  viewMode === 'compact'
+                    ? 'bg-slate-800 text-amber-200'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Grid2X2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Compact</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onViewModeChange('detailed')}
+                title="Detailed card & Oracle text view"
+                aria-label="Detailed card & Oracle text view"
+                aria-pressed={viewMode === 'detailed'}
+                className={`inline-flex h-full items-center gap-1 rounded-md px-2 transition ${
+                  viewMode === 'detailed'
+                    ? 'bg-slate-800 text-amber-200'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <FileText className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Text</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
 
-      {chips.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {chips.map((chip) => (
+      {chips.length > 0 ? (
+        <div className="space-y-2">
+          <div className="text-xs text-slate-400 lg:hidden">{resultSummary}</div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {chips.map((chip) => (
+              <button
+                key={chip.key}
+                type="button"
+                onClick={chip.onRemove}
+                aria-label={`Remove ${chip.label} filter`}
+                className="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-[11px] text-slate-200 transition hover:border-rose-400/60 hover:text-rose-200"
+              >
+                {chip.content ?? <span>{chip.label}</span>}
+                <X className="h-3 w-3 text-slate-400" />
+              </button>
+            ))}
             <button
-              key={chip.key}
               type="button"
-              onClick={chip.onRemove}
-              aria-label={`Remove ${chip.label} filter`}
-              className="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-[11px] text-slate-200 transition hover:border-rose-400/60 hover:text-rose-200"
+              onClick={onResetFilters}
+              className="ml-1 text-[11px] font-medium text-slate-400 underline hover:text-slate-200"
             >
-              {chip.content ?? <span>{chip.label}</span>}
-              <X className="h-3 w-3 text-slate-400" />
+              Clear All
             </button>
-          ))}
-          <button
-            type="button"
-            onClick={onResetFilters}
-            className="ml-1 text-[11px] font-medium text-slate-400 underline hover:text-slate-200"
-          >
-            Clear All
-          </button>
+          </div>
         </div>
+      ) : (
+        <div className="text-xs text-slate-400 lg:hidden">{resultSummary}</div>
       )}
-    </div>
+    </>
   );
 }

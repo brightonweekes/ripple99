@@ -14,3 +14,18 @@
 .mtg-card-corners {
   border-radius: 5% / 3.6%;
 }
+
+.card-tile-virtual {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 340px;
+}
+
+.card-tile-virtual-compact {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px;
+}
+
+.card-tile-virtual-detailed {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
+}

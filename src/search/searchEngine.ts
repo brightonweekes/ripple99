@@ -20,6 +20,7 @@ import type {
   BudgetSwapScanRequest,
   BudgetSwapScanResponse,
   ScoredCardMatch,
+  SearchChunkResponsePayload,
   SearchFilter,
   SearchResponsePayload,
 } from '../types/search.js';
@@ -596,11 +597,55 @@ function selectTopCardIndicesInPlace(
   for (let i = limit; i < matchCount; i++) {
     const candidate = matchIndices[i]!;
     if (cmp(candidate, matchIndices[0]!) < 0) {
+      const evicted = matchIndices[0]!;
       matchIndices[0] = candidate;
+      matchIndices[i] = evicted;
       siftDownMaxHeap(matchIndices, 0, limit, cmp);
     }
   }
   matchIndices.subarray(0, limit).sort(cmp);
+}
+
+interface CachedCatalogSearch {
+  filterKey: string;
+  indices: Int32Array;
+  scoresByCardIndex: Float64Array | null;
+  sortedPrefix: number;
+  hasSynergyScores: boolean;
+  effectiveSortBy: SearchFilter['sortBy'];
+  themeMatcher: PreparedThemeMatcher | null;
+  rippleMatcher: RippleMatcher | null;
+  rippleIdx: RippleIndex | null;
+  defaultRoleReasons: string[];
+}
+
+function buildFilterCacheKey(filter: SearchFilter): string {
+  return JSON.stringify({
+    query: filter.query,
+    colorIdentity: filter.colorIdentity,
+    colors: filter.colors,
+    colorlessOnly: filter.colorlessOnly,
+    colorMatchMode: filter.colorMatchMode,
+    cmcValue: filter.cmcValue,
+    cmcValues: filter.cmcValues,
+    cmcOperator: filter.cmcOperator,
+    cardTypes: filter.cardTypes,
+    subtypes: filter.subtypes,
+    rarities: filter.rarities,
+    roles: filter.roles,
+    themes: filter.themes,
+    themeQuery: filter.themeQuery,
+    rippleSeedIds: filter.rippleSeedIds,
+    rippleMode: filter.rippleMode,
+    rippleHookKey: filter.rippleHookKey,
+    excludeCardIds: filter.excludeCardIds,
+    commanderOnly: filter.commanderOnly,
+    partnerType: filter.partnerType,
+    maxPriceUsd: filter.maxPriceUsd,
+    collectionFilterMode: filter.collectionFilterMode ?? 'off',
+    collectionIds: filter.collectionIds ?? [],
+    sortBy: filter.sortBy,
+  });
 }
 
 /**
@@ -634,6 +679,7 @@ export class CardSearchEngine {
   private singleNameLookups = 0;
   private collectionMasks = new Map<string, Uint8Array>();
   private allOwnedMask: Uint8Array | null = null;
+  private catalogCache: CachedCatalogSearch | null = null;
   private activeCollectionScratch: Uint8Array | null = null;
 
   constructor(cards: readonly CompactCard[]) {
@@ -888,6 +934,7 @@ export class CardSearchEngine {
 
     this.collectionMasks = nextMasks;
     this.allOwnedMask = ownedMask;
+    this.catalogCache = null;
   }
 
   private resolveCombinedCollectionMask(collectionIds: readonly string[]): Uint8Array | null {
@@ -1130,8 +1177,219 @@ export class CardSearchEngine {
     return reasons ?? defaultRoleReasons;
   }
 
-  search(filter: SearchFilter, requestId = 0): SearchResponsePayload {
+  private ensureCatalogCache(filter: SearchFilter): CachedCatalogSearch {
+    const filterKey = buildFilterCacheKey(filter);
+    if (this.catalogCache && this.catalogCache.filterKey === filterKey) {
+      return this.catalogCache;
+    }
+
+    const computed = this.computeFilteredMatches(filter);
+    const totalMatches = computed.totalMatches;
+    const indices = this.matchIndices.slice(0, totalMatches);
+    const scoresByCardIndex = computed.hasSynergyScores
+      ? new Float64Array(this.cardScores)
+      : null;
+    const alreadySorted =
+      totalMatches === 0 ||
+      (this.isPreSortedByEdhrec && filter.sortBy === 'edhrec' && !computed.useSynergySort);
+
+    const cache: CachedCatalogSearch = {
+      filterKey,
+      indices,
+      scoresByCardIndex,
+      sortedPrefix: alreadySorted ? totalMatches : 0,
+      hasSynergyScores: computed.hasSynergyScores,
+      effectiveSortBy: computed.effectiveSortBy,
+      themeMatcher: computed.themeMatcher,
+      rippleMatcher: computed.rippleMatcher,
+      rippleIdx: computed.rippleIdx,
+      defaultRoleReasons: computed.defaultRoleReasons,
+    };
+    this.catalogCache = cache;
+    return cache;
+  }
+
+  private ensureCacheSortedThrough(cache: CachedCatalogSearch, endIdx: number): void {
+    const totalMatches = cache.indices.length;
+    if (totalMatches === 0 || endIdx <= cache.sortedPrefix) return;
+
+    const scores = cache.scoresByCardIndex ?? this.cardScores;
+    const cmp = (idxA: number, idxB: number): number =>
+      compareCardIndices(
+        idxA,
+        idxB,
+        this.cards,
+        scores,
+        cache.hasSynergyScores,
+        cache.effectiveSortBy,
+      );
+
+    if (cache.sortedPrefix === 0 && endIdx <= TOP_K_HEAP_LIMIT && totalMatches > endIdx * 4) {
+      selectTopCardIndicesInPlace(cache.indices, totalMatches, endIdx, cmp);
+      cache.sortedPrefix = endIdx;
+    } else {
+      cache.indices.subarray(cache.sortedPrefix).sort(cmp);
+      cache.sortedPrefix = totalMatches;
+    }
+  }
+
+  private buildScoredMatchesFromIndices(
+    indices: Int32Array,
+    startIdx: number,
+    endIdx: number,
+    scoresByCardIndex: Float64Array | null,
+    hasSynergyScores: boolean,
+    themeMatcher: PreparedThemeMatcher | null,
+    rippleMatcher: RippleMatcher | null,
+    rippleIdx: RippleIndex | null,
+    defaultRoleReasons: string[],
+  ): ScoredCardMatch[] {
+    const cards = this.cards;
+    const typeLineLowers = this.typeLineLowers;
+    const count = Math.max(0, endIdx - startIdx);
+    const pagedMatches = new Array<ScoredCardMatch>(count);
+
+    for (let p = startIdx; p < endIdx; p++) {
+      const cardIdx = indices[p]!;
+      const card = cards[cardIdx]!;
+      const rippleReasons =
+        rippleMatcher !== null && rippleIdx !== null
+          ? scoreRippleCard(cardIdx, card, typeLineLowers[cardIdx]!, rippleIdx, rippleMatcher, true).reasons
+          : null;
+      const themeReasons =
+        themeMatcher !== null
+          ? this.buildMatchedReasonsForCard(cardIdx, themeMatcher, defaultRoleReasons)
+          : defaultRoleReasons;
+      const matchedReasons =
+        rippleReasons && rippleReasons.length > 0
+          ? themeMatcher !== null
+            ? Array.from(new Set([...rippleReasons, ...themeReasons]))
+            : rippleReasons
+          : themeReasons;
+
+      pagedMatches[p - startIdx] = {
+        card,
+        synergyScore: hasSynergyScores && scoresByCardIndex ? scoresByCardIndex[cardIdx]! : 0,
+        matchedReasons: [...matchedReasons],
+      };
+    }
+
+    return pagedMatches;
+  }
+
+  /**
+   * Executes a progressive catalog page query: each page spans up to `pageCapacity` cards
+   * (e.g. 480) loaded initially in a single `filter.pageSize` (48) batch and cached so
+   * subsequent scroll slices & page transitions are O(1) index slices.
+   */
+  searchCatalogPage(
+    filter: SearchFilter,
+    requestId = 0,
+    pageCapacity = 480,
+  ): SearchResponsePayload {
     const start = performance.now();
+    const cache = this.ensureCatalogCache(filter);
+    const totalMatches = cache.indices.length;
+    const batchSize = Math.max(1, filter.pageSize);
+    const safeCapacity = Math.max(batchSize, pageCapacity);
+    const totalPages = Math.max(1, Math.ceil(totalMatches / safeCapacity));
+    const safePage = Math.min(Math.max(1, filter.page), totalPages);
+    const pageStartIdx = (safePage - 1) * safeCapacity;
+    const pageEndLimit = Math.min(totalMatches, pageStartIdx + safeCapacity);
+    const endIdx = Math.min(pageEndLimit, pageStartIdx + batchSize);
+
+    this.ensureCacheSortedThrough(cache, endIdx);
+
+    const matches = this.buildScoredMatchesFromIndices(
+      cache.indices,
+      pageStartIdx,
+      endIdx,
+      cache.scoresByCardIndex,
+      cache.hasSynergyScores,
+      cache.themeMatcher,
+      cache.rippleMatcher,
+      cache.rippleIdx,
+      cache.defaultRoleReasons,
+    );
+
+    const executionTimeMs = Math.round((performance.now() - start) * 100) / 100;
+
+    return {
+      requestId,
+      matches,
+      totalMatches,
+      page: safePage,
+      pageSize: batchSize,
+      totalPages,
+      executionTimeMs,
+      rangeStart: pageStartIdx,
+      pageCapacity: safeCapacity,
+      hasMoreInPage: endIdx < pageEndLimit,
+    };
+  }
+
+  /**
+   * Slices the next batch of matches from the cached catalog query for infinite scroll
+   * within the current page (strictly clamped to `pageCapacity`).
+   */
+  searchCatalogSlice(
+    filter: SearchFilter,
+    requestId: number,
+    offset: number,
+    limit: number,
+    pageCapacity = 480,
+  ): SearchChunkResponsePayload {
+    const start = performance.now();
+    const cache = this.ensureCatalogCache(filter);
+    const totalMatches = cache.indices.length;
+    const batchSize = Math.max(1, filter.pageSize);
+    const safeCapacity = Math.max(batchSize, pageCapacity);
+    const totalPages = Math.max(1, Math.ceil(totalMatches / safeCapacity));
+    const safePage = Math.min(Math.max(1, filter.page), totalPages);
+    const pageStartIdx = (safePage - 1) * safeCapacity;
+    const pageEndLimit = Math.min(totalMatches, pageStartIdx + safeCapacity);
+    const clampedStart = Math.min(pageEndLimit, Math.max(pageStartIdx, offset));
+    const clampedEnd = Math.min(pageEndLimit, clampedStart + Math.max(1, limit));
+
+    this.ensureCacheSortedThrough(cache, clampedEnd);
+
+    const matches = this.buildScoredMatchesFromIndices(
+      cache.indices,
+      clampedStart,
+      clampedEnd,
+      cache.scoresByCardIndex,
+      cache.hasSynergyScores,
+      cache.themeMatcher,
+      cache.rippleMatcher,
+      cache.rippleIdx,
+      cache.defaultRoleReasons,
+    );
+
+    const executionTimeMs = Math.round((performance.now() - start) * 100) / 100;
+
+    return {
+      requestId,
+      matches,
+      offset: clampedStart,
+      totalMatches,
+      page: safePage,
+      totalPages,
+      pageCapacity: safeCapacity,
+      hasMoreInPage: clampedEnd < pageEndLimit,
+      executionTimeMs,
+    };
+  }
+
+  private computeFilteredMatches(filter: SearchFilter): {
+    totalMatches: number;
+    hasSynergyScores: boolean;
+    useSynergySort: boolean;
+    effectiveSortBy: SearchFilter['sortBy'];
+    themeMatcher: PreparedThemeMatcher | null;
+    rippleMatcher: RippleMatcher | null;
+    rippleIdx: RippleIndex | null;
+    defaultRoleReasons: string[];
+  } {
 
     const hasCiLock = filter.colorIdentity !== null;
     const allowedCiMask = hasCiLock ? colorArrayToMask(filter.colorIdentity!) : 0;
@@ -1462,7 +1720,34 @@ export class CardSearchEngine {
       matchCount++;
     }
 
-    const totalMatches = matchCount;
+    const hasSynergyScores = themeMatcher !== null || rippleMatcher !== null;
+    const effectiveSortBy: SearchFilter['sortBy'] = useSynergySort ? 'synergy' : filter.sortBy;
+
+    return {
+      totalMatches: matchCount,
+      hasSynergyScores,
+      useSynergySort,
+      effectiveSortBy,
+      themeMatcher,
+      rippleMatcher,
+      rippleIdx,
+      defaultRoleReasons,
+    };
+  }
+
+  search(filter: SearchFilter, requestId = 0): SearchResponsePayload {
+    const start = performance.now();
+    const {
+      totalMatches,
+      hasSynergyScores,
+      useSynergySort,
+      effectiveSortBy,
+      themeMatcher,
+      rippleMatcher,
+      rippleIdx,
+      defaultRoleReasons,
+    } = this.computeFilteredMatches(filter);
+
     const pageSize = Math.max(1, filter.pageSize);
     const totalPages = Math.max(1, Math.ceil(totalMatches / pageSize));
     const safePage = Math.min(Math.max(1, filter.page), totalPages);
@@ -1470,44 +1755,28 @@ export class CardSearchEngine {
     const endIdx = Math.min(totalMatches, startIdx + pageSize);
 
     // 6. Select / Sort matching indices (skip sorting when already pre-sorted by EDHREC rank)
-    const hasSynergyScores = themeMatcher !== null || rippleMatcher !== null;
     if (totalMatches > 0 && (!this.isPreSortedByEdhrec || filter.sortBy !== 'edhrec' || useSynergySort)) {
-      const effectiveSortBy: SearchFilter['sortBy'] = useSynergySort ? 'synergy' : filter.sortBy;
       const cmp = (idxA: number, idxB: number): number =>
-        compareCardIndices(idxA, idxB, cards, cardScores, hasSynergyScores, effectiveSortBy);
+        compareCardIndices(idxA, idxB, this.cards, this.cardScores, hasSynergyScores, effectiveSortBy);
 
       if (endIdx <= TOP_K_HEAP_LIMIT && totalMatches > endIdx * 4) {
-        selectTopCardIndicesInPlace(matchIndices, totalMatches, endIdx, cmp);
+        selectTopCardIndicesInPlace(this.matchIndices, totalMatches, endIdx, cmp);
       } else {
-        matchIndices.subarray(0, totalMatches).sort(cmp);
+        this.matchIndices.subarray(0, totalMatches).sort(cmp);
       }
     }
 
-    const pagedMatches: ScoredCardMatch[] = new Array<ScoredCardMatch>(endIdx - startIdx);
-    for (let p = startIdx; p < endIdx; p++) {
-      const cardIdx = matchIndices[p]!;
-      const card = cards[cardIdx]!;
-      const rippleReasons =
-        rippleMatcher !== null && rippleIdx !== null
-          ? scoreRippleCard(cardIdx, card, typeLineLowers[cardIdx]!, rippleIdx, rippleMatcher, true).reasons
-          : null;
-      const themeReasons =
-        themeMatcher !== null
-          ? this.buildMatchedReasonsForCard(cardIdx, themeMatcher, defaultRoleReasons)
-          : defaultRoleReasons;
-      const matchedReasons =
-        rippleReasons && rippleReasons.length > 0
-          ? themeMatcher !== null
-            ? Array.from(new Set([...rippleReasons, ...themeReasons]))
-            : rippleReasons
-          : themeReasons;
-
-      pagedMatches[p - startIdx] = {
-        card,
-        synergyScore: hasSynergyScores ? cardScores[cardIdx]! : 0,
-        matchedReasons,
-      };
-    }
+    const pagedMatches = this.buildScoredMatchesFromIndices(
+      this.matchIndices,
+      startIdx,
+      endIdx,
+      hasSynergyScores ? this.cardScores : null,
+      hasSynergyScores,
+      themeMatcher,
+      rippleMatcher,
+      rippleIdx,
+      defaultRoleReasons,
+    );
 
     const executionTimeMs = Math.round((performance.now() - start) * 100) / 100;
 

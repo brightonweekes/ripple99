@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CompactCard } from '../types/card.js';
 import {
+  CATALOG_MAX_CARDS_PER_PAGE,
   DEFAULT_SEARCH_FILTER,
   type AnalyzeBuildCommandersRequest,
   type AnalyzeBuildCommandersResponse,
@@ -23,7 +24,9 @@ export interface UseCardSearchReturn {
   filter: SearchFilter;
   searchResult: SearchResponsePayload | null;
   isSearching: boolean;
+  isLoadingMore: boolean;
   updateFilter: (patch: Partial<SearchFilter>, options?: { immediate?: boolean }) => void;
+  loadMore: () => void;
   resetFilters: () => void;
   forceResync: () => void;
   resolveCards: (req: { ids?: string[]; names?: string[] }) => Promise<ResolvedCardsMap>;
@@ -86,10 +89,16 @@ export function useCardSearch(): UseCardSearchReturn {
   const [filter, setFilter] = useState<SearchFilter>(DEFAULT_SEARCH_FILTER);
   const [searchResult, setSearchResult] = useState<SearchResponsePayload | null>(null);
   const [isSearching, setIsSearching] = useState<boolean>(false);
+  const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
 
   const workerRef = useRef<Worker | null>(null);
   const requestIdRef = useRef<number>(0);
   const latestAppliedIdRef = useRef<number>(-1);
+  const searchEpochRef = useRef<number>(0);
+  const pendingLoadMoreEpochRef = useRef<number>(-1);
+  const isLoadingMoreRef = useRef<boolean>(false);
+  const searchResultRef = useRef<SearchResponsePayload | null>(null);
+  searchResultRef.current = searchResult;
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingResolvesRef = useRef<Map<number, (res: ResolvedCardsMap) => void>>(new Map());
   const pendingOneOffResolvesRef = useRef<
@@ -108,12 +117,17 @@ export function useCardSearch(): UseCardSearchReturn {
     const worker = workerRef.current;
     if (!worker) return;
 
+    searchEpochRef.current += 1;
+    isLoadingMoreRef.current = false;
+    setIsLoadingMore(false);
+
     const reqId = ++requestIdRef.current;
     setIsSearching(true);
     const message: WorkerRequestMessage = {
       type: 'SEARCH',
       requestId: reqId,
       filter: nextFilter,
+      pageCapacity: CATALOG_MAX_CARDS_PER_PAGE,
     };
     worker.postMessage(message);
   }, []);
@@ -153,8 +167,44 @@ export function useCardSearch(): UseCardSearchReturn {
       } else if (msg.type === 'SEARCH_RESULT') {
         if (msg.payload.requestId >= latestAppliedIdRef.current) {
           latestAppliedIdRef.current = msg.payload.requestId;
+          searchResultRef.current = msg.payload;
           setSearchResult(msg.payload);
           setIsSearching(false);
+          isLoadingMoreRef.current = false;
+          setIsLoadingMore(false);
+        }
+      } else if (msg.type === 'SEARCH_CHUNK_RESULT') {
+        const chunk = msg.payload;
+        isLoadingMoreRef.current = false;
+        setIsLoadingMore(false);
+        if (
+          pendingLoadMoreEpochRef.current === searchEpochRef.current &&
+          chunk.requestId >= latestAppliedIdRef.current
+        ) {
+          latestAppliedIdRef.current = chunk.requestId;
+          setSearchResult((prev) => {
+            if (!prev) return prev;
+            const prevStart = prev.rangeStart ?? 0;
+            const expectedOffset = prevStart + prev.matches.length;
+            if (prev.page !== chunk.page || expectedOffset !== chunk.offset) {
+              return prev;
+            }
+            const nextResult: SearchResponsePayload = {
+              ...prev,
+              requestId: chunk.requestId,
+              matches:
+                chunk.matches.length > 0
+                  ? [...prev.matches, ...chunk.matches]
+                  : prev.matches,
+              totalMatches: chunk.totalMatches,
+              totalPages: chunk.totalPages,
+              pageCapacity: chunk.pageCapacity,
+              hasMoreInPage: chunk.hasMoreInPage,
+              executionTimeMs: chunk.executionTimeMs,
+            };
+            searchResultRef.current = nextResult;
+            return nextResult;
+          });
         }
       } else if (msg.type === 'ONEOFF_SEARCH_RESULT') {
         const pending = pendingOneOffResolvesRef.current.get(msg.payload.requestId);
@@ -191,6 +241,8 @@ export function useCardSearch(): UseCardSearchReturn {
         error: err.message,
       });
       setIsSearching(false);
+      isLoadingMoreRef.current = false;
+      setIsLoadingMore(false);
       flushPendingWithEmpty();
     };
 
@@ -221,6 +273,11 @@ export function useCardSearch(): UseCardSearchReturn {
           debounceTimerRef.current = null;
         }
 
+        // Invalidate any in-flight LOAD_MORE from the previous query immediately
+        searchEpochRef.current += 1;
+        isLoadingMoreRef.current = false;
+        setIsLoadingMore(false);
+
         const isTextEdit =
           !options?.immediate &&
           (patch.query !== undefined ||
@@ -240,6 +297,36 @@ export function useCardSearch(): UseCardSearchReturn {
     },
     [dispatchSearch],
   );
+
+  const loadMore = useCallback(() => {
+    const worker = workerRef.current;
+    const current = searchResultRef.current;
+    if (!worker || !current || !current.hasMoreInPage || isLoadingMoreRef.current) {
+      return;
+    }
+
+    const pageCapacity = current.pageCapacity ?? CATALOG_MAX_CARDS_PER_PAGE;
+    const rangeStart = current.rangeStart ?? (current.page - 1) * pageCapacity;
+    const nextOffset = rangeStart + current.matches.length;
+    const pageEndLimit = Math.min(current.totalMatches, rangeStart + pageCapacity);
+    const remaining = pageEndLimit - nextOffset;
+    if (remaining <= 0) return;
+
+    const batchLimit = Math.min(Math.max(1, filterRef.current.pageSize), remaining);
+    const reqId = ++requestIdRef.current;
+    isLoadingMoreRef.current = true;
+    pendingLoadMoreEpochRef.current = searchEpochRef.current;
+    setIsLoadingMore(true);
+
+    worker.postMessage({
+      type: 'LOAD_MORE',
+      requestId: reqId,
+      filter: filterRef.current,
+      offset: nextOffset,
+      limit: batchLimit,
+      pageCapacity,
+    } satisfies WorkerRequestMessage);
+  }, []);
 
   const resetFilters = useCallback(() => {
     if (debounceTimerRef.current) {
@@ -363,7 +450,9 @@ export function useCardSearch(): UseCardSearchReturn {
     filter,
     searchResult,
     isSearching,
+    isLoadingMore,
     updateFilter,
+    loadMore,
     resetFilters,
     forceResync,
     resolveCards,

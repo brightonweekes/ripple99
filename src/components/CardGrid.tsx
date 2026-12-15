@@ -1,8 +1,21 @@
-import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
+import {
+  ArrowUp,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Loader2,
+} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { canAddCardToDeck, canPairCommanders } from '../search/commanderRules.js';
 import type { CompactCard } from '../types/card.js';
 import type { ViewMode } from '../types/deck.js';
-import type { ScoredCardMatch, SearchResponsePayload } from '../types/search.js';
+import {
+  CATALOG_BATCH_SIZE,
+  CATALOG_MAX_CARDS_PER_PAGE,
+  type ScoredCardMatch,
+  type SearchResponsePayload,
+} from '../types/search.js';
 import { CardTile } from './CardTile.js';
 
 interface CardGridProps {
@@ -10,9 +23,11 @@ interface CardGridProps {
   viewMode: ViewMode;
   commanders: readonly CompactCard[];
   enforceColorIdentity: boolean;
+  isLoadingMore?: boolean;
   getCardQuantity: (cardId: string) => number;
   isCommander: (cardId: string) => boolean;
   onPageChange: (page: number) => void;
+  onLoadMore?: () => void;
   onInspectCard: (match: ScoredCardMatch) => void;
   onAddCard: (card: CompactCard) => void;
   onRemoveOneCard: (cardId: string) => void;
@@ -81,15 +96,77 @@ export function CardGrid({
   viewMode,
   commanders,
   enforceColorIdentity,
+  isLoadingMore = false,
   getCardQuantity,
   isCommander,
   onPageChange,
+  onLoadMore,
   onInspectCard,
   onAddCard,
   onRemoveOneCard,
   onSetCommander,
   onAddPartner,
 }: CardGridProps) {
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const [showBackToTop, setShowBackToTop] = useState(false);
+
+  const loadedCount = searchResult?.matches.length ?? 0;
+  const currentPage = searchResult?.page ?? 1;
+  const hasMoreInPage = Boolean(searchResult?.hasMoreInPage && onLoadMore);
+  const batchThreshold = searchResult?.pageSize ?? CATALOG_BATCH_SIZE;
+  const hasLoadedPastFirstBatch = loadedCount > batchThreshold;
+  const prevPageRef = useRef<number>(currentPage);
+
+  // Ensure page transitions always start cleanly at the top before observing the sentinel
+  useEffect(() => {
+    if (prevPageRef.current !== currentPage) {
+      prevPageRef.current = currentPage;
+      window.scrollTo?.(0, 0);
+    }
+  }, [currentPage]);
+
+  // Auto-load the next batch as the user approaches the bottom of the grid.
+  // Defer attaching by one animation frame so page switches finish jumping to y=0 first.
+  useEffect(() => {
+    if (!hasMoreInPage || isLoadingMore || !onLoadMore) return;
+    const target = sentinelRef.current;
+    if (!target || typeof IntersectionObserver === 'undefined') return;
+
+    let observer: IntersectionObserver | null = null;
+    const frameId = requestAnimationFrame(() => {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            onLoadMore();
+          }
+        },
+        { rootMargin: '450px 0px' },
+      );
+      observer.observe(target);
+    });
+
+    return () => {
+      cancelAnimationFrame(frameId);
+      observer?.disconnect();
+    };
+  }, [currentPage, hasMoreInPage, isLoadingMore, loadedCount, onLoadMore]);
+
+  // Show subtle Back-to-top button once scrolled past the first batch of 48 cards
+  useEffect(() => {
+    if (!hasLoadedPastFirstBatch || typeof window === 'undefined') {
+      setShowBackToTop(false);
+      return;
+    }
+
+    const syncScroll = () => {
+      setShowBackToTop(window.scrollY > 360);
+    };
+
+    syncScroll();
+    window.addEventListener('scroll', syncScroll, { passive: true });
+    return () => window.removeEventListener('scroll', syncScroll);
+  }, [hasLoadedPastFirstBatch]);
+
   if (!searchResult) {
     return (
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
@@ -124,6 +201,11 @@ export function CardGrid({
         : 'grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6';
 
   const primaryCommander = commanders.length === 1 ? commanders[0] : undefined;
+  const pageCapacity = searchResult.pageCapacity ?? CATALOG_MAX_CARDS_PER_PAGE;
+  const rangeStart = searchResult.rangeStart ?? (searchResult.page - 1) * pageCapacity;
+  const pageEndLimit = Math.min(searchResult.totalMatches, rangeStart + pageCapacity);
+  const remainingInPage = Math.max(0, pageEndLimit - (rangeStart + loadedCount));
+  const nextBatchSize = Math.min(batchThreshold, Math.max(1, remainingInPage));
 
   return (
     <div className="space-y-5">
@@ -156,11 +238,47 @@ export function CardGrid({
         })}
       </div>
 
+      {hasMoreInPage && (
+        <div
+          ref={sentinelRef}
+          data-testid="catalog-load-more-sentinel"
+          className="flex items-center justify-center py-2"
+        >
+          {isLoadingMore ? (
+            <span className="inline-flex items-center gap-2 text-xs text-slate-400">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-400" />
+              Loading more cards...
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={onLoadMore}
+              className="rounded-lg border border-slate-800 bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-slate-600 hover:text-slate-100"
+            >
+              Load {nextBatchSize} more {nextBatchSize === 1 ? 'card' : 'cards'}
+            </button>
+          )}
+        </div>
+      )}
+
       <PaginationBar
         page={searchResult.page}
         totalPages={searchResult.totalPages}
         onPageChange={onPageChange}
       />
+
+      {showBackToTop && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          aria-label="Back to top"
+          data-testid="catalog-back-to-top"
+          className="fixed bottom-5 right-4 z-30 inline-flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-900/85 px-3 py-2 text-xs font-medium text-slate-200 shadow-lg backdrop-blur transition hover:border-amber-400/60 hover:bg-slate-900 hover:text-amber-200"
+        >
+          <ArrowUp className="h-3.5 w-3.5 text-amber-400" />
+          <span>Top</span>
+        </button>
+      )}
     </div>
   );
 }

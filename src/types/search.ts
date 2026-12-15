@@ -50,6 +50,9 @@ export interface SearchFilter {
   pageSize: number;
 }
 
+export const CATALOG_BATCH_SIZE = 96;
+export const CATALOG_MAX_CARDS_PER_PAGE = 480;
+
 export const DEFAULT_SEARCH_FILTER: SearchFilter = {
   query: '',
   colorIdentity: null,
@@ -76,7 +79,7 @@ export const DEFAULT_SEARCH_FILTER: SearchFilter = {
   collectionIds: [],
   sortBy: 'edhrec',
   page: 1,
-  pageSize: 48,
+  pageSize: CATALOG_BATCH_SIZE,
 };
 
 export interface ScoredCardMatch {
@@ -157,6 +160,24 @@ export interface SearchResponsePayload {
   pageSize: number;
   totalPages: number;
   executionTimeMs: number;
+  /** 0-based start index of `matches[0]` within the full matched result set (progressive page mode). */
+  rangeStart?: number;
+  /** Maximum cards allowed on this page before advancing to the next page (e.g. 480). */
+  pageCapacity?: number;
+  /** Whether additional cards can be appended to the current page before hitting `pageCapacity` or `totalMatches`. */
+  hasMoreInPage?: boolean;
+}
+
+export interface SearchChunkResponsePayload {
+  requestId: number;
+  matches: ScoredCardMatch[];
+  offset: number;
+  totalMatches: number;
+  page: number;
+  totalPages: number;
+  pageCapacity: number;
+  hasMoreInPage: boolean;
+  executionTimeMs: number;
 }
 
 export type SyncStage =
@@ -181,7 +202,15 @@ export interface SyncStatusPayload {
 
 export type WorkerRequestMessage =
   | { type: 'INIT'; baseUrl?: string }
-  | { type: 'SEARCH'; requestId: number; filter: SearchFilter }
+  | { type: 'SEARCH'; requestId: number; filter: SearchFilter; pageCapacity?: number }
+  | {
+      type: 'LOAD_MORE';
+      requestId: number;
+      filter: SearchFilter;
+      offset: number;
+      limit: number;
+      pageCapacity: number;
+    }
   | { type: 'ONEOFF_SEARCH'; requestId: number; filter: SearchFilter }
   | { type: 'FIND_BUDGET_SWAPS'; requestId: number; request: BudgetSwapScanRequest }
   | {
@@ -201,6 +230,7 @@ export type WorkerRequestMessage =
 export type WorkerResponseMessage =
   | { type: 'SYNC_STATUS'; payload: SyncStatusPayload }
   | { type: 'SEARCH_RESULT'; payload: SearchResponsePayload }
+  | { type: 'SEARCH_CHUNK_RESULT'; payload: SearchChunkResponsePayload }
   | { type: 'ONEOFF_SEARCH_RESULT'; payload: SearchResponsePayload }
   | { type: 'BUDGET_SWAPS_RESULT'; payload: BudgetSwapScanResponse }
   | { type: 'BUILD_COMMANDERS_RESULT'; payload: AnalyzeBuildCommandersResponse }
