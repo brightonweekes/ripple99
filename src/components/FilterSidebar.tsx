@@ -287,7 +287,7 @@ export function FilterSidebar({
   const commanderIdentity = getCombinedColorIdentity(commanders);
 
   const sidebarContent = (
-    <div className="flex h-full flex-col gap-4 overflow-y-auto p-4 text-xs">
+    <div className="sidebar-scroll flex h-full flex-col gap-4 overflow-y-auto overscroll-contain p-4 text-xs">
       {/* Mobile Drawer Header */}
       <div className="flex items-center justify-between border-b border-slate-800 pb-2 lg:hidden">
         <span className="text-sm font-bold text-slate-100">Filters &amp; Ripple</span>
@@ -1056,10 +1056,11 @@ export function FilterSidebar({
   return (
     <>
       {/* Desktop Sticky Sidebar */}
-      <aside className="hidden w-72 shrink-0 border-r border-slate-800/80 bg-slate-900/40 lg:block">
-        <div className="sticky top-[106px] h-[calc(100vh-106px)] xl:top-[57px] xl:h-[calc(100vh-57px)]">
-          {sidebarContent}
-        </div>
+      <aside
+        data-testid="catalog-desktop-sidebar"
+        className="hidden w-72 shrink-0 border-r border-slate-800/80 bg-slate-900/40 lg:sticky lg:top-[var(--app-header-height,106px)] lg:block lg:h-[calc(100dvh-var(--app-header-height,106px))] xl:top-[var(--app-header-height,57px)] xl:h-[calc(100dvh-var(--app-header-height,57px))]"
+      >
+        {sidebarContent}
       </aside>
 
       {/* Mobile Slide-Over Drawer */}

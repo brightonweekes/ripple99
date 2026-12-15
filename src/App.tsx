@@ -1445,7 +1445,7 @@ export function App() {
           }}
         />
       ) : activeTab === 'search' ? (
-        <div className="mx-auto flex max-w-[1600px] items-start gap-5 px-4 pb-4 pt-0 lg:py-4">
+        <div className="mx-auto flex max-w-[1600px] items-start gap-5 px-4 pb-4 pt-0">
           <FilterSidebar
             filter={filter}
             commanders={deck.commanders}
@@ -1457,7 +1457,7 @@ export function App() {
             onFindPartner={handleFindPartner}
           />
 
-          <main className="min-w-0 flex-1 space-y-3">
+          <main className="min-w-0 flex-1 space-y-3 lg:pt-4">
             {activeRippleProfile && (
               <div className="pt-3 lg:pt-0">
                 <RippleChainBar

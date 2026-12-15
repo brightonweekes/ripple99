@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { ActiveFilterBar } from '../components/ActiveFilterBar.js';
 import { CardGrid } from '../components/CardGrid.js';
+import { FilterSidebar } from '../components/FilterSidebar.js';
 import { CardSearchEngine } from '../search/searchEngine.js';
 import type { CompactCard } from '../types/card.js';
 import {
@@ -298,5 +299,26 @@ describe('Progressive Catalog Loading (96-card auto-load batches, 480-card pages
     );
     expect(page2BarHtml).toContain('481–576');
     expect(page2BarHtml).toContain('900');
+  });
+
+  it('keeps the desktop FilterSidebar directly sticky under HeaderBar with its own vertical scroll container', () => {
+    const html = renderToStaticMarkup(
+      <FilterSidebar
+        filter={DEFAULT_SEARCH_FILTER}
+        commanders={[]}
+        mobileOpen={false}
+        onCloseMobile={vi.fn()}
+        onUpdateFilter={vi.fn()}
+        onResetFilters={vi.fn()}
+        onFindPartner={vi.fn()}
+      />,
+    );
+
+    expect(html).toContain('data-testid="catalog-desktop-sidebar"');
+    expect(html).toContain('lg:sticky');
+    expect(html).toContain('lg:top-[var(--app-header-height,106px)]');
+    expect(html).toContain('xl:top-[var(--app-header-height,57px)]');
+    expect(html).toContain('overflow-y-auto');
+    expect(html).toContain('overscroll-contain');
   });
 });

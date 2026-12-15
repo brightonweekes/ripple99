@@ -29,3 +29,8 @@
   content-visibility: auto;
   contain-intrinsic-size: auto 240px;
 }
+
+.sidebar-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(71 85 105 / 0.7) transparent;
+}
