@@ -31,6 +31,11 @@ import { SharedDeckBanner } from './components/SharedDeckBanner.js';
 import { SyncConflictModal } from './components/SyncConflictModal.js';
 import { TableQrModal } from './components/TableQrModal.js';
 import { generateDeckId } from './db/deckDb.js';
+import {
+  ALL_BASIC_LAND_NAMES,
+  BASIC_LAND_NAME_TO_COLOR,
+  type BasicLandCardMap,
+} from './deck/basicLandPlanner.js';
 import { computeDeckAnalytics } from './deck/deckAnalytics.js';
 import { decodeDeckFromUrlParam } from './deck/urlCodec.js';
 import { useCardSearch } from './hooks/useCardSearch.js';
@@ -180,6 +185,7 @@ export function App() {
     moveCardToSideboard,
     moveCardToMainboard,
     swapCard,
+    setBasicLandCounts,
     moveIllegalCardsToSideboard,
     renameDeck,
     setDeckDescription,
@@ -242,6 +248,7 @@ export function App() {
   scheduleCloudPushRef.current = cloudSync.scheduleCloudPush;
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('home');
+  const [basicLandCards, setBasicLandCards] = useState<BasicLandCardMap>({});
   const [viewMode, setViewMode] = useState<ViewMode>('standard');
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [deckDrawerOpen, setDeckDrawerOpen] = useState(false);
@@ -746,6 +753,32 @@ export function App() {
       });
     }
   }, [cloudAuth]);
+
+  // Resolve the 5 standard colored basic land cards lazily once the catalog is ready
+  // and the user visits the Deck workspace.
+  useEffect(() => {
+    if (syncStatus.stage !== 'ready' || activeTab !== 'deck') return;
+    if (Object.keys(basicLandCards).length >= ALL_BASIC_LAND_NAMES.length) return;
+
+    let cancelled = false;
+    void resolveCards({ names: [...ALL_BASIC_LAND_NAMES] }).then(({ byName }) => {
+      if (cancelled) return;
+      const next: BasicLandCardMap = {};
+      for (const [nameKey, color] of Object.entries(BASIC_LAND_NAME_TO_COLOR)) {
+        const card = byName[nameKey];
+        if (card) {
+          next[color] = card;
+        }
+      }
+      if (Object.keys(next).length > 0) {
+        setBasicLandCards(next);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, basicLandCards, resolveCards, syncStatus.stage]);
 
   // Resolve commander cards for SharedDeckBanner preview once catalog is ready
   useEffect(() => {
@@ -1603,6 +1636,8 @@ export function App() {
           analytics={analytics}
           totalDeckPriceUsd={totalDeckPriceUsd}
           combinedColorIdentity={combinedColorIdentity}
+          basicLandCards={basicLandCards}
+          onApplyBasicLands={(counts) => setBasicLandCounts(counts, basicLandCards)}
           onRenameDeck={renameDeck}
           onChangeVisibility={setDeckVisibility}
           onChangeDescription={setDeckDescription}

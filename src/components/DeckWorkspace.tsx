@@ -27,6 +27,22 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { MAX_DECK_DESC_LEN } from '../cloud/validation.js';
 import { ROLE_BY_ID } from '../config/searchConfig.js';
 import {
+  BASIC_LAND_COLORS,
+  BASIC_LAND_NAMES,
+  clampBasicLandCount,
+  computeBasicLandRecommendation,
+  computeDefaultBasicLandTarget,
+  computeProjectedSourceCounts,
+  createEmptyBasicLandCounts,
+  getCurrentBasicLandCounts,
+  getLegalBasicColors,
+  MAX_BASIC_LAND_COUNT,
+  MIN_BASIC_LAND_COUNT,
+  sumBasicLandCounts,
+  type BasicLandCardMap,
+  type BasicLandCounts,
+} from '../deck/basicLandPlanner.js';
+import {
   isPrimaryLandCard,
   MAX_ROLE_TARGET,
   MIN_ROLE_TARGET,
@@ -36,7 +52,12 @@ import {
 } from '../deck/deckAnalytics.js';
 import { canAddCardToDeck, canHaveSecondCommander } from '../search/commanderRules.js';
 import { isBasicLandCard } from '../search/budgetSwapEngine.js';
-import type { CompactCard, FunctionalRole, ManaColor } from '../types/card.js';
+import {
+  deriveArtCropImageUrl,
+  type CompactCard,
+  type FunctionalRole,
+  type ManaColor,
+} from '../types/card.js';
 import type { DeckVisibility } from '../types/cloud.js';
 import type {
   DeckCardEntry,
@@ -71,6 +92,8 @@ interface DeckWorkspaceProps {
   analytics: DeckAnalyticsReport;
   totalDeckPriceUsd: number;
   combinedColorIdentity: ManaColor[];
+  basicLandCards?: BasicLandCardMap;
+  onApplyBasicLands?: (counts: Partial<Record<ManaColor, number>>) => void;
   onRenameDeck: (name: string) => void;
   onChangeVisibility?: (visibility: DeckVisibility) => void;
   onChangeDescription?: (description: string) => void;
@@ -187,6 +210,8 @@ export function DeckWorkspace({
   analytics,
   totalDeckPriceUsd,
   combinedColorIdentity,
+  basicLandCards,
+  onApplyBasicLands,
   onRenameDeck,
   onChangeVisibility,
   onChangeDescription,
@@ -222,6 +247,13 @@ export function DeckWorkspace({
   const [roleTargetInputDrafts, setRoleTargetInputDrafts] = useState<
     Partial<Record<RoleTargetKey, string>>
   >({});
+  const [editingBasics, setEditingBasics] = useState(false);
+  const [basicDraftCounts, setBasicDraftCounts] = useState<BasicLandCounts>(() =>
+    createEmptyBasicLandCounts(),
+  );
+  const [basicInputDrafts, setBasicInputDrafts] = useState<
+    Partial<Record<ManaColor, string>>
+  >({});
   const { preview: cardHoverPreview, getHoverProps: getCardHoverProps } = useCardHoverPreview({
     resetKey: `${deck.id}:${groupMode}:${showConsidering}`,
   });
@@ -229,6 +261,8 @@ export function DeckWorkspace({
   useEffect(() => {
     setEditingRoleTargets(false);
     setRoleTargetInputDrafts({});
+    setEditingBasics(false);
+    setBasicInputDrafts({});
   }, [deck.id]);
 
   const resolvedRoleTargets = useMemo(
@@ -314,20 +348,153 @@ export function DeckWorkspace({
   );
 
   const maxCurveBucket = Math.max(1, ...analytics.cmcBuckets.map((b) => b.total));
+
+  const currentBasicCounts = useMemo(() => getCurrentBasicLandCounts(deck), [deck]);
+  const currentBasicTotal = useMemo(
+    () => sumBasicLandCounts(currentBasicCounts),
+    [currentBasicCounts],
+  );
+  const legalBasicColors = useMemo(() => getLegalBasicColors(deck), [deck]);
+  const legalBasicColorSet = useMemo(() => new Set<ManaColor>(legalBasicColors), [legalBasicColors]);
+  const basicTargetSummary = useMemo(
+    () => computeDefaultBasicLandTarget(deck, analytics),
+    [deck, analytics],
+  );
+  const canEditBasics =
+    Boolean(onApplyBasicLands) && (legalBasicColors.length > 0 || currentBasicTotal > 0);
+
+  useEffect(() => {
+    if (editingBasics && !canEditBasics) {
+      setEditingBasics(false);
+      setBasicInputDrafts({});
+    }
+  }, [canEditBasics, editingBasics]);
+
+  const projectedSourceCounts = useMemo(
+    () =>
+      editingBasics
+        ? computeProjectedSourceCounts(currentBasicCounts, analytics, basicDraftCounts)
+        : analytics.sourceCounts,
+    [analytics, basicDraftCounts, currentBasicCounts, editingBasics],
+  );
+
+  const displayedTotalSources = useMemo(() => {
+    if (!editingBasics) return analytics.totalSources;
+    return (['W', 'U', 'B', 'R', 'G', 'C'] as ManaPoolColor[]).reduce(
+      (sum, c) => sum + projectedSourceCounts[c],
+      0,
+    );
+  }, [analytics.totalSources, editingBasics, projectedSourceCounts]);
+
   const maxPipOrSource = Math.max(
     1,
     ...(['W', 'U', 'B', 'R', 'G', 'C'] as ManaPoolColor[]).map((c) =>
-      Math.max(analytics.pipCounts[c], analytics.sourceCounts[c]),
+      Math.max(analytics.pipCounts[c], projectedSourceCounts[c]),
     ),
   );
 
-  const activePoolColors = (['W', 'U', 'B', 'R', 'G', 'C'] as ManaPoolColor[]).filter(
-    (c) =>
-      c === 'C' ||
-      combinedColorIdentity.includes(c as ManaColor) ||
-      analytics.pipCounts[c] > 0 ||
-      analytics.sourceCounts[c] > 0,
+  const activePoolColors = useMemo(() => {
+    const base = (['W', 'U', 'B', 'R', 'G', 'C'] as ManaPoolColor[]).filter(
+      (c) =>
+        c === 'C' ||
+        combinedColorIdentity.includes(c as ManaColor) ||
+        analytics.pipCounts[c] > 0 ||
+        analytics.sourceCounts[c] > 0 ||
+        (editingBasics && basicDraftCounts[c as ManaColor] > 0),
+    );
+    // When editing basics on a deck with no commander and no colored cards yet,
+    // show all 5 colored basics so the user can still add lands immediately.
+    if (editingBasics && deck.commanders.length === 0 && base.every((c) => c === 'C')) {
+      return ['W', 'U', 'B', 'R', 'G', 'C'] as ManaPoolColor[];
+    }
+    return base;
+  }, [
+    analytics.pipCounts,
+    analytics.sourceCounts,
+    basicDraftCounts,
+    combinedColorIdentity,
+    deck.commanders.length,
+    editingBasics,
+  ]);
+
+  const draftBasicTotal = useMemo(
+    () => sumBasicLandCounts(basicDraftCounts),
+    [basicDraftCounts],
   );
+  const basicDeltaTotal = draftBasicTotal - currentBasicTotal;
+  const projectedTotalCards = analytics.totalCount + basicDeltaTotal;
+  const projectedLandCount = analytics.landCount + basicDeltaTotal;
+  const hasBasicChanges = useMemo(
+    () => BASIC_LAND_COLORS.some((c) => basicDraftCounts[c] !== currentBasicCounts[c]),
+    [basicDraftCounts, currentBasicCounts],
+  );
+  const isWaitingForBasicCatalog = useMemo(() => {
+    if (!basicLandCards) return false;
+    return BASIC_LAND_COLORS.some(
+      (c) =>
+        basicDraftCounts[c] > currentBasicCounts[c] &&
+        currentBasicCounts[c] === 0 &&
+        !basicLandCards[c],
+    );
+  }, [basicDraftCounts, basicLandCards, currentBasicCounts]);
+
+  const openBasicsPlanner = () => {
+    const rec = computeBasicLandRecommendation(deck, analytics, { mode: 'fill' });
+    setBasicDraftCounts(rec.counts);
+    setBasicInputDrafts({});
+    setEditingBasics(true);
+  };
+
+  const applyBasicPreset = (addCount: number, mode: 'fill' | 'rebalance' = 'fill') => {
+    const rec = computeBasicLandRecommendation(deck, analytics, {
+      addCount,
+      mode,
+    });
+    setBasicDraftCounts(rec.counts);
+    setBasicInputDrafts({});
+  };
+
+  const autoBalanceBasics = () => {
+    const candidateColors =
+      deck.commanders.length > 0 ? combinedColorIdentity : BASIC_LAND_COLORS;
+    const draftCandidateTotal = candidateColors.reduce(
+      (sum, c) => sum + basicDraftCounts[c],
+      0,
+    );
+    if (draftCandidateTotal > 0) {
+      const rec = computeBasicLandRecommendation(deck, analytics, {
+        targetTotalBasics: draftCandidateTotal,
+        mode: 'rebalance',
+      });
+      setBasicDraftCounts(rec.counts);
+    } else {
+      const rec = computeBasicLandRecommendation(deck, analytics, { mode: 'fill' });
+      setBasicDraftCounts(rec.counts);
+    }
+    setBasicInputDrafts({});
+  };
+
+  const setDraftBasicColor = (color: ManaColor, nextVal: number) => {
+    const clamped = clampBasicLandCount(nextVal);
+    const maxForColor = legalBasicColorSet.has(color)
+      ? MAX_BASIC_LAND_COUNT
+      : currentBasicCounts[color];
+    const bounded = Math.min(maxForColor, clamped);
+    setBasicDraftCounts((prev) => ({ ...prev, [color]: bounded }));
+    setBasicInputDrafts((prev) => {
+      if (!(color in prev)) return prev;
+      const next = { ...prev };
+      delete next[color];
+      return next;
+    });
+  };
+
+  const commitBasicLands = () => {
+    if (!onApplyBasicLands || !hasBasicChanges || isWaitingForBasicCatalog) return;
+    onApplyBasicLands(basicDraftCounts);
+    setEditingBasics(false);
+    setBasicInputDrafts({});
+  };
 
   const canPair = deck.commanders.length === 1 && canHaveSecondCommander(deck.commanders[0]!);
   const currentVisibility: DeckVisibility = deck.visibility ?? 'private';
@@ -563,8 +730,11 @@ export function DeckWorkspace({
       {/* Dashboard Strip: Command Zone, Mana Curve, Pips vs Sources, Role Targets */}
       <div className="grid gap-4 lg:grid-cols-2 3xl:grid-cols-4">
         {/* Command Zone Panel */}
-        <section className="rounded-2xl border border-amber-500/30 bg-slate-900/60 p-4">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <section
+          data-testid="studio-command-zone"
+          className="flex flex-col rounded-2xl border border-amber-500/30 bg-slate-900/60 p-4"
+        >
+          <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Crown className="h-4 w-4 text-amber-400" />
               <h2 className="text-xs font-bold uppercase tracking-wider text-amber-200">
@@ -618,7 +788,7 @@ export function DeckWorkspace({
           </div>
 
           {deck.commanders.length === 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-slate-700 bg-slate-950/50 p-4 text-xs text-slate-400">
+            <div className="flex flex-1 flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-slate-700 bg-slate-950/50 p-4 text-xs text-slate-400">
               <span>
                 Select a Legendary Commander in Catalog Search (or paste a list with Import) to lock
                 your color identity.
@@ -632,54 +802,104 @@ export function DeckWorkspace({
               </button>
             </div>
           ) : (
-            <div className="grid gap-3 sm:grid-cols-2 3xl:grid-cols-1 4xl:grid-cols-2">
-              {deck.commanders.map((cmd) => (
-                <div
-                  key={cmd.id}
-                  onClick={() => onInspectCard(cmd)}
-                  className="flex cursor-pointer items-center gap-3 rounded-xl border border-amber-500/25 bg-slate-950/80 p-2.5 transition hover:border-amber-400/60"
-                >
-                  {cmd.imageSmall && (
-                    <span className="mtg-card-corners h-16 w-12 shrink-0 overflow-hidden bg-slate-950">
-                      <img
-                        src={cmd.imageSmall}
-                        alt={cmd.name}
-                        className="h-full w-full scale-[1.015] object-cover"
-                      />
-                    </span>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-bold text-amber-100">{cmd.name}</div>
-                    <div className="truncate text-[11px] text-slate-400">{cmd.typeLine}</div>
-                    <div className="mt-1 flex items-center gap-2">
-                      <ManaCostDisplay manaCost={cmd.manaCost} size="xs" />
-                      {cmd.priceUsd !== null && (
-                        <span className="font-mono text-[11px] text-slate-400">
-                          ${cmd.priceUsd.toFixed(2)}
-                        </span>
+            <div
+              className={`grid flex-1 auto-rows-fr gap-3 ${
+                deck.commanders.length > 1 ? 'sm:grid-cols-2 3xl:grid-cols-1' : 'grid-cols-1'
+              }`}
+            >
+              {deck.commanders.map((cmd) => {
+                const isSingleCommander = deck.commanders.length === 1;
+                const cardImage = cmd.imageNormal || cmd.imageSmall;
+                const artCropUrl = cmd.artCrop || deriveArtCropImageUrl(cmd.imageNormal);
+                return (
+                  <div
+                    key={cmd.id}
+                    onClick={() => onInspectCard(cmd)}
+                    className="group relative flex h-full min-h-[5.5rem] cursor-pointer items-center gap-3.5 overflow-hidden rounded-xl border border-amber-500/25 bg-slate-950/80 p-3 transition hover:border-amber-400/60"
+                  >
+                    {artCropUrl && (
+                      <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+                        <img
+                          src={artCropUrl}
+                          alt=""
+                          loading="lazy"
+                          className="h-full w-full object-cover object-center opacity-20 transition duration-300 group-hover:opacity-28"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-950/75 to-slate-950/55" />
+                      </div>
+                    )}
+
+                    {cardImage && (
+                      <span
+                        className={`mtg-card-corners relative aspect-[5/7] shrink-0 overflow-hidden bg-slate-950 shadow-md ring-1 ring-amber-400/25 ${
+                          isSingleCommander
+                            ? 'h-20 sm:h-24 lg:h-28 3xl:h-44 4xl:h-52'
+                            : 'h-16 sm:h-20 3xl:h-24'
+                        }`}
+                      >
+                        <img
+                          src={cardImage}
+                          alt={cmd.name}
+                          className="absolute inset-0 h-full w-full scale-[1.015] object-cover"
+                        />
+                      </span>
+                    )}
+
+                    <div className="relative flex min-w-0 flex-1 flex-col justify-center">
+                      <div
+                        className={`truncate font-bold text-amber-100 ${
+                          isSingleCommander ? 'text-sm sm:text-base' : 'text-sm'
+                        }`}
+                      >
+                        {cmd.name}
+                      </div>
+                      <div className="truncate text-[11px] text-slate-300/80 sm:text-xs">
+                        {cmd.typeLine}
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                        <ManaCostDisplay manaCost={cmd.manaCost} size="xs" />
+                        {cmd.power !== undefined && cmd.toughness !== undefined && (
+                          <span className="rounded bg-slate-900/90 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-200 ring-1 ring-slate-700/80">
+                            {cmd.power}/{cmd.toughness}
+                          </span>
+                        )}
+                        {cmd.priceUsd !== null && (
+                          <span className="font-mono text-[11px] text-slate-300/90">
+                            ${cmd.priceUsd.toFixed(2)}
+                          </span>
+                        )}
+                      </div>
+                      {isSingleCommander && cmd.oracleText && (
+                        <p className="mt-2 hidden whitespace-pre-line text-xs leading-relaxed text-slate-300/85 lg:line-clamp-2 3xl:line-clamp-5">
+                          {cmd.oracleText}
+                        </p>
                       )}
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRemoveCommander(cmd.id);
+                      }}
+                      aria-label={`Remove ${cmd.name} from Command Zone`}
+                      className="relative self-start rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onRemoveCommander(cmd.id);
-                    }}
-                    aria-label={`Remove ${cmd.name} from Command Zone`}
-                    className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>
 
         {/* Mana Curve */}
-        <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
-          <div className="mb-3 flex items-center justify-between">
+        <section
+          data-testid="studio-mana-curve"
+          className="flex flex-col rounded-2xl border border-slate-800 bg-slate-900/60 p-4"
+        >
+          <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2">
             <h2 className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-200">
               <BarChart3 className="h-3.5 w-3.5 text-amber-400" />
               Mana Curve ({analytics.nonLandCount} Spells)
@@ -696,7 +916,7 @@ export function DeckWorkspace({
             </div>
           </div>
 
-          <div className="flex h-28 items-end justify-between gap-2 pt-4">
+          <div className="flex min-h-28 flex-1 items-stretch justify-between gap-2 pt-2">
             {analytics.cmcBuckets.map((bucket) => {
               const totalPct = Math.round((bucket.total / maxCurveBucket) * 100);
               const creaturePct =
@@ -704,28 +924,28 @@ export function DeckWorkspace({
               return (
                 <div
                   key={bucket.label}
-                  className="flex flex-1 flex-col items-center gap-1"
+                  className="flex min-w-0 flex-1 flex-col items-center gap-1"
                   title={`MV ${bucket.label}: ${bucket.total} cards (${bucket.creatures} creatures, ${bucket.nonCreatures} non-creatures)`}
                 >
-                  <span className="font-mono text-[10px] text-slate-300">
+                  <span className="flex h-3.5 shrink-0 items-center font-mono text-[10px] leading-none text-slate-300">
                     {bucket.total > 0 ? bucket.total : ''}
                   </span>
-                  <div className="flex h-20 w-full items-end overflow-hidden rounded-t-md bg-slate-950/80">
+                  <div className="relative min-h-20 w-full flex-1 overflow-hidden rounded-t-md bg-slate-950/80">
                     {bucket.total > 0 && (
                       <div
-                        className="flex w-full flex-col justify-end overflow-hidden rounded-t-md bg-sky-400 transition-all duration-200"
+                        className="absolute inset-x-0 bottom-0 flex flex-col justify-end overflow-hidden rounded-t-md bg-sky-400 transition-all duration-200"
                         style={{ height: `${Math.max(8, totalPct)}%` }}
                       >
                         {bucket.creatures > 0 && (
                           <div
-                            className="w-full bg-amber-400"
+                            className="w-full shrink-0 bg-amber-400"
                             style={{ height: `${creaturePct}%` }}
                           />
                         )}
                       </div>
                     )}
                   </div>
-                  <span className="font-mono text-[11px] font-semibold text-slate-400">
+                  <span className="shrink-0 font-mono text-[11px] font-semibold leading-none text-slate-400">
                     {bucket.label}
                   </span>
                 </div>
@@ -734,26 +954,285 @@ export function DeckWorkspace({
           </div>
         </section>
 
-        {/* 1. Color Pip Demand vs Mana Production Sources */}
+        {/* 1. Color Pip Demand vs Mana Production Sources (+ inline Basic Land Planner) */}
         <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
-          <div className="mb-3 flex items-center justify-between">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-200">
               Pips vs. Mana Sources
             </h2>
-            <span className="text-[11px] text-slate-400">
-              {analytics.totalPips} pips · {analytics.totalSources} source hits
-            </span>
+
+            {editingBasics ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={autoBalanceBasics}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-amber-400/50 hover:text-amber-200"
+                  title="Auto-calculate optimal basic land ratio for this deck"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Auto
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingBasics(false);
+                    setBasicInputDrafts({});
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-slate-500 hover:text-slate-100"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-slate-400">
+                  {analytics.totalPips} pips · {displayedTotalSources} src
+                </span>
+                {canEditBasics && (
+                  <button
+                    type="button"
+                    onClick={openBasicsPlanner}
+                    className={
+                      basicTargetSummary.slotsTo100 > 0
+                        ? 'inline-flex items-center gap-1 rounded-lg bg-amber-500/20 px-2 py-1 text-[11px] font-semibold text-amber-200 ring-1 ring-amber-400/40 transition hover:bg-amber-500/30'
+                        : 'inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-950/80 px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-amber-400/50 hover:text-amber-200'
+                    }
+                    aria-label={
+                      basicTargetSummary.slotsTo100 > 0
+                        ? 'Fill basic lands'
+                        : 'Edit basic lands'
+                    }
+                    title="Auto-fill and fine-tune basic lands"
+                  >
+                    {basicTargetSummary.slotsTo100 > 0 ? (
+                      <>
+                        <Plus className="h-3 w-3" />
+                        Fill Basics
+                      </>
+                    ) : (
+                      <>
+                        <SlidersHorizontal className="h-3 w-3" />
+                        Basics
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
+
+          {editingBasics && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/75 px-2.5 py-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {basicTargetSummary.slotsTo100 > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => applyBasicPreset(basicTargetSummary.slotsTo100, 'fill')}
+                    className={`rounded-md px-2 py-0.5 font-medium transition ${
+                      projectedTotalCards === 100
+                        ? 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/40'
+                        : 'border border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500 hover:text-slate-100'
+                    }`}
+                  >
+                    To 100 (+{basicTargetSummary.slotsTo100})
+                  </button>
+                )}
+                {basicTargetSummary.slotsToLandTarget > 0 &&
+                  basicTargetSummary.slotsToLandTarget !== basicTargetSummary.slotsTo100 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        applyBasicPreset(basicTargetSummary.slotsToLandTarget, 'fill')
+                      }
+                      className={`rounded-md px-2 py-0.5 font-medium transition ${
+                        projectedLandCount === basicTargetSummary.landTarget &&
+                        projectedTotalCards !== 100
+                          ? 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/40'
+                          : 'border border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500 hover:text-slate-100'
+                      }`}
+                    >
+                      To {basicTargetSummary.landTarget} Lands (+
+                      {basicTargetSummary.slotsToLandTarget})
+                    </button>
+                  )}
+                {basicTargetSummary.slotsTo100 === 0 &&
+                  basicTargetSummary.slotsToLandTarget === 0 && (
+                    <span className="text-slate-400">
+                      Adjust counts or tap Auto to rebalance
+                    </span>
+                  )}
+              </div>
+
+              <span
+                className={`font-mono text-[11px] font-bold ${
+                  projectedTotalCards === 100
+                    ? 'text-emerald-300'
+                    : projectedTotalCards > 100
+                      ? 'text-rose-300'
+                      : 'text-amber-300'
+                }`}
+              >
+                {projectedTotalCards}/100
+              </span>
+            </div>
+          )}
 
           <div className="space-y-2">
             {activePoolColors.map((col) => {
               const meta = COLOR_BAR_META[col];
               const pips = analytics.pipCounts[col];
-              const sources = analytics.sourceCounts[col];
+              const currentSources = analytics.sourceCounts[col];
+              const projectedSources = projectedSourceCounts[col];
               const pipWidth = Math.round((pips / maxPipOrSource) * 100);
-              const sourceWidth = Math.round((sources / maxPipOrSource) * 100);
+              const sourceWidth = Math.round((projectedSources / maxPipOrSource) * 100);
               const pipShare =
                 analytics.totalPips > 0 ? Math.round((pips / analytics.totalPips) * 100) : 0;
+
+              const isEditableBasicColor =
+                editingBasics &&
+                col !== 'C' &&
+                (legalBasicColorSet.has(col) ||
+                  currentBasicCounts[col] > 0 ||
+                  basicDraftCounts[col] > 0);
+
+              if (isEditableBasicColor) {
+                const basicName = BASIC_LAND_NAMES[col];
+                const draftCount = basicDraftCounts[col];
+                const currentCount = currentBasicCounts[col];
+                const delta = draftCount - currentCount;
+                const canIncrement =
+                  legalBasicColorSet.has(col) && draftCount < MAX_BASIC_LAND_COUNT;
+                const draftText = basicInputDrafts[col];
+                const inputValue = draftText !== undefined ? draftText : String(draftCount);
+
+                return (
+                  <div key={col} className="space-y-1 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-slate-200">
+                        <ManaSymbolBadge symbol={col} size="xs" />
+                        <span className="truncate">{basicName}</span>
+                        {delta !== 0 && (
+                          <span
+                            className={`font-mono text-[10px] font-semibold ${
+                              delta > 0 ? 'text-emerald-300' : 'text-rose-300'
+                            }`}
+                          >
+                            {delta > 0 ? `+${delta}` : delta}
+                          </span>
+                        )}
+                      </span>
+
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setDraftBasicColor(col, draftCount - 1)}
+                          disabled={draftCount <= MIN_BASIC_LAND_COUNT}
+                          aria-label={`Decrease ${basicName}`}
+                          className="flex h-6 w-6 items-center justify-center rounded-md border border-slate-700 bg-slate-900 text-slate-200 transition hover:border-slate-500 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-35"
+                        >
+                          <Minus className="h-3 w-3" />
+                        </button>
+
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={MIN_BASIC_LAND_COUNT}
+                          max={
+                            legalBasicColorSet.has(col) ? MAX_BASIC_LAND_COUNT : currentCount
+                          }
+                          value={inputValue}
+                          aria-label={`${basicName} count`}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            setBasicInputDrafts((prev) => ({ ...prev, [col]: raw }));
+                            if (raw.trim() === '') return;
+                            const parsed = Number.parseInt(raw, 10);
+                            if (!Number.isNaN(parsed)) {
+                              const maxForColor = legalBasicColorSet.has(col)
+                                ? MAX_BASIC_LAND_COUNT
+                                : currentCount;
+                              const bounded = Math.min(
+                                maxForColor,
+                                clampBasicLandCount(parsed),
+                              );
+                              setBasicDraftCounts((prev) => ({ ...prev, [col]: bounded }));
+                            }
+                          }}
+                          onBlur={() => {
+                            const raw = basicInputDrafts[col];
+                            if (raw !== undefined) {
+                              const parsed = Number.parseInt(raw, 10);
+                              if (!Number.isNaN(parsed)) {
+                                setDraftBasicColor(col, parsed);
+                              } else {
+                                setBasicInputDrafts((prev) => {
+                                  const next = { ...prev };
+                                  delete next[col];
+                                  return next;
+                                });
+                              }
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              (e.currentTarget as HTMLInputElement).blur();
+                            }
+                          }}
+                          className="h-6 w-11 rounded-md border border-slate-700 bg-slate-950 px-1 text-center font-mono text-xs font-bold text-slate-100 outline-none focus:border-amber-400"
+                        />
+
+                        <button
+                          type="button"
+                          onClick={() => setDraftBasicColor(col, draftCount + 1)}
+                          disabled={!canIncrement}
+                          aria-label={`Increase ${basicName}`}
+                          title={
+                            legalBasicColorSet.has(col)
+                              ? `Add ${basicName}`
+                              : 'Outside Commander color identity'
+                          }
+                          className="flex h-6 w-6 items-center justify-center rounded-md border border-slate-700 bg-slate-900 text-slate-200 transition hover:border-slate-500 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-35"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between font-mono text-[10px] text-slate-400">
+                      <span>
+                        {pips} pips ({pipShare}%)
+                      </span>
+                      <span>
+                        {projectedSources !== currentSources ? (
+                          <>
+                            {currentSources} →{' '}
+                            <span className="font-semibold text-amber-200">
+                              {projectedSources} src
+                            </span>
+                          </>
+                        ) : (
+                          `${currentSources} src`
+                        )}
+                      </span>
+                    </div>
+
+                    <div className="space-y-0.5">
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-950">
+                        <div
+                          className={`h-full rounded-full transition-all duration-150 ${meta.pipBar}`}
+                          style={{ width: `${pipWidth}%` }}
+                        />
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-950">
+                        <div
+                          className={`h-full rounded-full transition-all duration-150 ${meta.sourceBar}`}
+                          style={{ width: `${sourceWidth}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              }
 
               return (
                 <div key={col} className="space-y-1 text-[11px]">
@@ -763,7 +1242,7 @@ export function DeckWorkspace({
                       {meta.label}
                     </span>
                     <span className="font-mono text-slate-400">
-                      {pips} pips ({pipShare}%) · {sources} src
+                      {pips} pips ({pipShare}%) · {projectedSources} src
                     </span>
                   </div>
                   <div className="space-y-0.5">
@@ -784,6 +1263,35 @@ export function DeckWorkspace({
               );
             })}
           </div>
+
+          {editingBasics && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5 text-[11px]">
+              <span className="font-mono text-slate-300">
+                {projectedLandCount} lands
+                {basicDeltaTotal !== 0 && (
+                  <span className="ml-1.5 text-slate-400">
+                    ({basicDeltaTotal > 0 ? `+${basicDeltaTotal}` : basicDeltaTotal} basics)
+                  </span>
+                )}
+              </span>
+
+              <button
+                type="button"
+                onClick={commitBasicLands}
+                disabled={!hasBasicChanges || isWaitingForBasicCatalog}
+                className="inline-flex items-center gap-1 rounded-lg bg-amber-500/20 px-3 py-1 font-semibold text-amber-200 ring-1 ring-amber-400/40 transition hover:bg-amber-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Check className="h-3.5 w-3.5" />
+                {isWaitingForBasicCatalog
+                  ? 'Loading...'
+                  : basicDeltaTotal > 0
+                    ? `Apply (+${basicDeltaTotal})`
+                    : basicDeltaTotal < 0
+                      ? `Apply (${basicDeltaTotal})`
+                      : 'Apply'}
+              </button>
+            </div>
+          )}
         </section>
 
         {/* 2. Role Benchmarks (click to search catalog for missing roles, or edit per-deck targets) */}

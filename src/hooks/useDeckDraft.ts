@@ -15,6 +15,10 @@ import {
   softDeleteSavedDeckRecord,
 } from '../db/deckDb.js';
 import {
+  applyBasicLandCountsToDraft,
+  type BasicLandCardMap,
+} from '../deck/basicLandPlanner.js';
+import {
   sanitizeRoleTargetOverrides,
   setRoleTargetOverride,
 } from '../deck/deckAnalytics.js';
@@ -258,6 +262,10 @@ export interface UseDeckDraftReturn {
   moveCardToSideboard: (cardId: string) => void;
   moveCardToMainboard: (cardId: string) => boolean;
   swapCard: (outCardId: string, inCard: CompactCard, options?: SwapCardOptions) => boolean;
+  setBasicLandCounts: (
+    counts: Partial<Record<ManaColor, number>>,
+    basicLandCards: BasicLandCardMap,
+  ) => boolean;
   moveIllegalCardsToSideboard: (illegalCardIds: readonly string[]) => number;
   renameDeck: (name: string) => void;
   setDeckDescription: (description: string) => void;
@@ -847,6 +855,49 @@ export function useDeckDraft(options: UseDeckDraftOptions = {}): UseDeckDraftRet
     [applyUserEdit],
   );
 
+  const setBasicLandCounts = useCallback(
+    (
+      counts: Partial<Record<ManaColor, number>>,
+      basicLandCards: BasicLandCardMap,
+    ): boolean => {
+      const preview = applyBasicLandCountsToDraft(deckRef.current, counts, basicLandCards);
+      if (!preview.changed) {
+        if (preview.blockedColors.length > 0 && Object.keys(basicLandCards).length === 0) {
+          setLastNotice({
+            message: 'Basic lands will be ready once the catalog finishes loading.',
+            isError: true,
+          });
+        }
+        return false;
+      }
+
+      applyUserEdit(
+        (prev) => {
+          const applied = applyBasicLandCountsToDraft(prev, counts, basicLandCards);
+          return applied.changed ? applied.draft : prev;
+        },
+        { recomputeThemes: true },
+      );
+
+      const detail = preview.summaryParts.join(', ');
+      if (preview.totalAdded > 0 && preview.totalRemoved === 0) {
+        setLastNotice({
+          message: `Added ${preview.totalAdded} basic land${preview.totalAdded === 1 ? '' : 's'} (${detail}).`,
+        });
+      } else if (preview.totalRemoved > 0 && preview.totalAdded === 0) {
+        setLastNotice({
+          message: `Removed ${preview.totalRemoved} basic land${preview.totalRemoved === 1 ? '' : 's'} (${detail}).`,
+        });
+      } else {
+        setLastNotice({
+          message: `Updated basic lands (${detail}).`,
+        });
+      }
+      return true;
+    },
+    [applyUserEdit],
+  );
+
   const moveIllegalCardsToSideboard = useCallback(
     (illegalCardIds: readonly string[]): number => {
       if (illegalCardIds.length === 0) return 0;
@@ -1245,6 +1296,7 @@ export function useDeckDraft(options: UseDeckDraftOptions = {}): UseDeckDraftRet
     moveCardToSideboard,
     moveCardToMainboard,
     swapCard,
+    setBasicLandCounts,
     moveIllegalCardsToSideboard,
     renameDeck,
     setDeckDescription,

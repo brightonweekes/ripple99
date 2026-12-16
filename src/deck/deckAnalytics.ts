@@ -208,7 +208,7 @@ function extractManaPips(manaCost: string, target: ColorDistribution, qty: numbe
   return totalAdded;
 }
 
-function detectProducedColors(
+export function detectProducedColors(
   card: CompactCard,
   allowedIdentity: readonly ManaColor[],
 ): Set<ManaPoolColor> {
