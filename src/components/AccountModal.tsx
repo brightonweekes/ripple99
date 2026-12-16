@@ -10,7 +10,6 @@ import {
   Layers,
   LogOut,
   RefreshCw,
-  ShieldCheck,
   Trash2,
   User,
   X,
@@ -36,12 +35,6 @@ export interface AccountModalProps {
   onExportData: () => Promise<void>;
   onSignOut: (clearLocalCloudCopies: boolean) => Promise<void>;
   onDeleteAccount: (reauthPassword?: string) => Promise<void>;
-}
-
-function formatProviderLabel(providerId: string): string {
-  if (providerId === 'password') return 'Email & Password';
-  if (providerId === 'google.com') return 'Google';
-  return providerId;
 }
 
 function formatSyncTimestamp(iso: string | null): string {
@@ -315,36 +308,11 @@ export function AccountModal({
 
           {/* Account Overview & Handle Editor */}
           <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/75 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="min-w-0">
-                <h3 className="font-bold text-slate-100">Account Overview</h3>
-                <p className="mt-0.5 truncate text-[11px] text-slate-400">
-                  {user.email ?? 'No email on record'}
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                {user.emailVerified ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
-                    <ShieldCheck className="h-3 w-3" />
-                    Verified
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
-                    <AlertTriangle className="h-3 w-3" />
-                    Email Unverified
-                  </span>
-                )}
-
-                {user.providerIds.map((pid) => (
-                  <span
-                    key={pid}
-                    className="rounded-full border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-[11px] font-medium text-slate-300"
-                  >
-                    {formatProviderLabel(pid)}
-                  </span>
-                ))}
-              </div>
+            <div className="min-w-0">
+              <h3 className="font-bold text-slate-100">Account Overview</h3>
+              <p className="mt-0.5 truncate text-[11px] text-slate-400">
+                {user.email ?? 'No email on record'}
+              </p>
             </div>
 
             <form onSubmit={(e) => void handleSaveHandle(e)} className="space-y-2.5 border-t border-slate-800/90 pt-3">
