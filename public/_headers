@@ -9,6 +9,9 @@
 /data/manifest.json
   Cache-Control: public, max-age=60, must-revalidate
 
+/data/featured-decks.json
+  Cache-Control: public, max-age=300, must-revalidate
+
 /data/cards.min.json
   Cache-Control: public, max-age=31536000, immutable
 

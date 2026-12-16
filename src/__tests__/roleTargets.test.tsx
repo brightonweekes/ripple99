@@ -10,7 +10,6 @@ import {
 } from '../cloud/syncEngine.js';
 import { sanitizeDeckPayloadForCloud } from '../cloud/validation.js';
 import { DeckWorkspace } from '../components/DeckWorkspace.js';
-import { computeBiggestDeckGap } from '../components/HomeLandingView.js';
 import { MtgCardDatabase } from '../db/cardDb.js';
 import {
   duplicateSavedDeckRecord,
@@ -18,6 +17,7 @@ import {
   saveDeckToDb,
 } from '../db/deckDb.js';
 import {
+  computeBiggestDeckGap,
   computeDeckAnalytics,
   hasCustomRoleTargets,
   resolveDeckRoleTargets,

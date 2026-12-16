@@ -9,6 +9,7 @@
     "build:seo": "tsx scripts/generate-seo-pages.ts",
     "preview": "vite preview",
     "build:cards": "tsx scripts/build-card-index.ts",
+    "build:featured-decks": "tsx scripts/build-featured-decks.ts",
     "build:scanner": "tsx scripts/build-scanner-index.ts",
     "setup:scanner-models": "tsx scripts/setup-scanner-models.ts",
     "benchmark:scanner": "tsx scripts/benchmark-scanner.ts",

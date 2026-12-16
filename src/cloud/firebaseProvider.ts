@@ -28,6 +28,7 @@ import {
   doc as fbDoc,
   getDoc as fbGetDoc,
   getDocs as fbGetDocs,
+  limit as fbLimit,
   orderBy as fbOrderBy,
   query as fbQuery,
   runTransaction as fbRunTransaction,
@@ -181,6 +182,7 @@ export interface FirebaseFirestoreOps {
     value: unknown,
   ) => QueryConstraint;
   orderBy: (fieldPath: string, directionStr?: 'asc' | 'desc') => QueryConstraint;
+  limit?: (count: number) => QueryConstraint;
   runTransaction: <T>(
     db: Firestore,
     updateFunction: (transaction: Transaction) => Promise<T>,
@@ -246,6 +248,7 @@ const DEFAULT_FIRESTORE_OPS: FirebaseFirestoreOps = {
   query: (q, ...constraints) => fbQuery(q, ...constraints),
   where: (fieldPath, opStr, value) => fbWhere(fieldPath, opStr, value),
   orderBy: (fieldPath, directionStr) => fbOrderBy(fieldPath, directionStr),
+  limit: (count) => fbLimit(count),
   runTransaction: (db, updateFunction) => fbRunTransaction(db, updateFunction),
   writeBatch: (db) => fbWriteBatch(db),
 };
@@ -1354,6 +1357,34 @@ export class FirebaseCloudProvider implements CloudProvider {
       const deck = mapDocToCloudDeck(snap.id, snap.data() ?? {});
       if (deck.deletedAt) return null;
       return deck;
+    } catch (err) {
+      throw toCloudError(err);
+    }
+  }
+
+  async listPublicDecks(maxCount = 15): Promise<CloudDeckRecord[]> {
+    if (!this.isConfigured()) return [];
+    const db = this.deps.getDb();
+    if (!db) return [];
+
+    const clampedLimit = Math.min(30, Math.max(1, Math.floor(maxCount)));
+    try {
+      const constraints: QueryConstraint[] = [
+        this.deps.firestoreOps.where('visibility', '==', 'public'),
+        this.deps.firestoreOps.orderBy('updatedAt', 'desc'),
+      ];
+      if (typeof this.deps.firestoreOps.limit === 'function') {
+        constraints.push(this.deps.firestoreOps.limit(clampedLimit));
+      }
+      const q = this.deps.firestoreOps.query(
+        this.deps.firestoreOps.collection(db, 'decks'),
+        ...constraints,
+      );
+      const snap = await this.deps.firestoreOps.getDocs(q);
+      return snap.docs
+        .map((docSnap) => mapDocToCloudDeck(docSnap.id, docSnap.data() ?? {}))
+        .filter((deck) => !deck.deletedAt)
+        .slice(0, clampedLimit);
     } catch (err) {
       throw toCloudError(err);
     }

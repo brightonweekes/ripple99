@@ -44,7 +44,8 @@ export function LegalFooter({ defaultPolicyOpen = false }: LegalFooterProps) {
               the Coast. ©Wizards of the Coast LLC.
             </p>
             <p className="text-[11px] text-slate-500">
-              Card data &amp; images provided by Scryfall.
+              Card data &amp; images provided by Scryfall. Featured decklists curated from Archidekt,
+              EDHTop16, MTGJSON, and Ripple99 players.
             </p>
             <nav
               aria-label="Commander guides and tools"
@@ -161,7 +162,10 @@ export function LegalFooter({ defaultPolicyOpen = false }: LegalFooterProps) {
                   approved/endorsed by Wizards. Portions of the materials used are property of
                   Wizards of the Coast. ©Wizards of the Coast LLC.
                 </p>
-                <p className="mt-1">Card data &amp; images provided by Scryfall.</p>
+                <p className="mt-1">
+                  Card data &amp; images provided by Scryfall. Featured decklists curated from
+                  Archidekt, EDHTop16, MTGJSON, and Ripple99 players.
+                </p>
               </section>
             </div>
           </div>

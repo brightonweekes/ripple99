@@ -477,3 +477,72 @@ export function computeDeckAnalytics(deck: DeckDraft): DeckAnalyticsReport {
     isCommanderLegal100,
   };
 }
+
+const CORE_GAP_ROLES: readonly FunctionalRole[] = ['draw', 'ramp', 'removal', 'wipe'];
+
+export type BiggestDeckGap =
+  | { kind: 'commander'; label: string }
+  | { kind: 'role'; role: FunctionalRole | 'lands'; deficit: number; label: string }
+  | { kind: 'synergy'; remainingSlots: number; label: string };
+
+/**
+ * Identifies the single highest-priority next action for an in-progress deck.
+ */
+export function computeBiggestDeckGap(
+  deck: DeckDraft,
+  analytics: DeckAnalyticsReport,
+): BiggestDeckGap | null {
+  if (deck.commanders.length === 0) {
+    return { kind: 'commander', label: 'Pick a Commander in Catalog →' };
+  }
+
+  const resolvedTargets = resolveDeckRoleTargets(deck.roleTargets);
+  const targetByRole = new Map(resolvedTargets.map((t) => [t.role, t]));
+
+  let topRole: FunctionalRole | null = null;
+  let topRoleDeficit = 0;
+  let topRoleLabel = '';
+
+  for (const role of CORE_GAP_ROLES) {
+    const target = targetByRole.get(role);
+    if (!target) continue;
+    const count = analytics.roleCounts[role] ?? 0;
+    const deficit = target.targetMin - count;
+    if (deficit > topRoleDeficit) {
+      topRole = role;
+      topRoleDeficit = deficit;
+      topRoleLabel = role === 'removal' ? 'Removal' : target.label;
+    }
+  }
+
+  if (topRole && topRoleDeficit > 0) {
+    return {
+      kind: 'role',
+      role: topRole,
+      deficit: topRoleDeficit,
+      label: `Fix Biggest Gap: +${topRoleDeficit} ${topRoleLabel} →`,
+    };
+  }
+
+  const landTargetMin = targetByRole.get('lands')?.targetMin ?? 34;
+  const landDeficit = landTargetMin - (analytics.roleCounts.lands ?? 0);
+  if (landDeficit > 0) {
+    return {
+      kind: 'role',
+      role: 'lands',
+      deficit: landDeficit,
+      label: `Fix Biggest Gap: +${landDeficit} Lands →`,
+    };
+  }
+
+  if (analytics.totalCount < 100) {
+    const remainingSlots = 100 - analytics.totalCount;
+    return {
+      kind: 'synergy',
+      remainingSlots,
+      label: `Find Synergies (${remainingSlots} slots left) →`,
+    };
+  }
+
+  return null;
+}

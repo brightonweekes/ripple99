@@ -228,6 +228,15 @@ export const lazyFirebaseProvider: CloudProvider = {
     return withProvider((p) => p.getSharedDeckById(deckId));
   },
 
+  listPublicDecks(maxCount = 15): Promise<CloudDeckRecord[]> {
+    if (!isFirebaseConfigured()) {
+      return Promise.resolve([]);
+    }
+    return withProvider((p) =>
+      p.listPublicDecks ? p.listPublicDecks(maxCount) : Promise.resolve([]),
+    );
+  },
+
   listFriendships(uid: string): Promise<FriendshipRecord[]> {
     return withProvider((p) => p.listFriendships(uid));
   },

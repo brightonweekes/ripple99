@@ -199,6 +199,16 @@ export function deriveSmallImageUrl(imageNormal: string): string {
 }
 
 /**
+ * Derives Scryfall's wide art-crop URL from a normal card image URL with zero catalog overhead.
+ */
+export function deriveArtCropImageUrl(imageNormal: string): string {
+  if (!imageNormal) return '';
+  return imageNormal.includes('/normal/')
+    ? imageNormal.replace('/normal/', '/art_crop/')
+    : imageNormal;
+}
+
+/**
  * Compact on-disk representation of a card in `cards.min.json`
  * (`artCrop` omitted and `imageSmall` omitted when derivable from `imageNormal`).
  */

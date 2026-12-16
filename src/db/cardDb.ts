@@ -85,6 +85,13 @@ export interface SyncMetaRecord {
   value: string;
 }
 
+export interface FeaturedDecksCacheRecord {
+  id: string;
+  version: string;
+  savedAt: string;
+  payload: unknown;
+}
+
 export class MtgCardDatabase extends Dexie {
   catalogSnapshots!: Table<CatalogSnapshotRecord, string>;
   meta!: Table<MetaRecord, string>;
@@ -98,6 +105,7 @@ export class MtgCardDatabase extends Dexie {
   collections!: Table<CollectionRecord, string>;
   collectionItems!: Table<CollectionItemRecord, string>;
   collectionChunkState!: Table<CollectionChunkStateRecord, string>;
+  featuredDecksCache!: Table<FeaturedDecksCacheRecord, string>;
 
   constructor(name = DEFAULT_CARD_DB_NAME) {
     super(name);
@@ -251,6 +259,23 @@ export class MtgCardDatabase extends Dexie {
           })),
         );
       });
+
+    this.version(5).stores({
+      catalogSnapshots: 'id',
+      meta: 'key',
+      decks: 'id, name, updatedAt, ownerUid, syncStatus, deletedAt',
+      collection: 'cardId, oracleId, scryfallId',
+      cardlists: 'id, name, listType, updatedAt, ownerUid, syncStatus, deletedAt',
+      syncMeta: 'key',
+      scannerBlobs: 'id',
+      printingsCache: 'oracleId, fetchedAt',
+      scanHistory: 'id, oracleId, scryfallId, scannedAt',
+      collections: 'id, name, kind, countsAsOwned, updatedAt, ownerUid, syncStatus, deletedAt',
+      collectionItems:
+        'id, [collectionId+itemKey], collectionId, oracleId, scryfallId, [collectionId+bucket], updatedAt',
+      collectionChunkState: 'id, collectionId, dirty',
+      featuredDecksCache: 'id',
+    });
   }
 }
 

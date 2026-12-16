@@ -23,10 +23,7 @@ import { DeckWorkspace } from './components/DeckWorkspace.js';
 import { FilterSidebar } from './components/FilterSidebar.js';
 import { FriendsModal } from './components/FriendsModal.js';
 import { HeaderBar } from './components/HeaderBar.js';
-import {
-  buildHomeSynergyFilter,
-  HomeLandingView,
-} from './components/HomeLandingView.js';
+import { HomeLandingView } from './components/HomeLandingView.js';
 import { LegalFooter } from './components/LegalFooter.js';
 import { QuickDeckDrawer } from './components/QuickDeckDrawer.js';
 import { RippleChainBar } from './components/RippleChainBar.js';
@@ -63,6 +60,10 @@ import {
 import type { CompactCard, FunctionalRole, ManaColor } from './types/card.js';
 import type { CloudDeckRecord } from './types/cloud.js';
 import type { DeckCardEntry, DeckDraft, ViewMode, WorkspaceTab } from './types/deck.js';
+import {
+  formatFeaturedDeckSource,
+  type FeaturedDeckRecord,
+} from './types/featuredDeck.js';
 import type { RippleMode, ScoredCardMatch } from './types/search.js';
 
 const CardScannerModal = lazy(() => import('./components/CardScannerModal.js'));
@@ -97,8 +98,8 @@ export function hasAuthReturnIntent(search: string): boolean {
   }
 }
 
-export function shouldRenderLegalFooter(activeTab: WorkspaceTab): boolean {
-  return activeTab !== 'home';
+export function shouldRenderLegalFooter(_activeTab: WorkspaceTab): boolean {
+  return true;
 }
 
 export function hasCloudUrlIntent(search: string): boolean {
@@ -1071,46 +1072,76 @@ export function App() {
     ],
   );
 
-  const handleSetCommanderOnHome = useCallback(
-    (card: CompactCard) => {
-      handleSetCommander(card);
+  const handleStartNewDeckFromHome = useCallback(() => {
+    void createNewDeck().then(() => {
+      syncFilterIdentity(null, false);
+      setActiveTab('deck');
+      window.scrollTo?.({ top: 0, behavior: 'smooth' });
+    });
+  }, [createNewDeck, syncFilterIdentity]);
+
+  const handleResumeDeckFromHome = useCallback(
+    (deckId: string) => {
+      if (deckId === deck.id) {
+        setActiveTab('deck');
+        window.scrollTo?.({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      void switchDeck(deckId, async (ids) => {
+        const res = await resolveCards({ ids });
+        return res.byId;
+      }).then((nextIdentity) => {
+        if (nextIdentity !== null && deck.lockSearchToCommanderIdentity) {
+          updateFilter({ colorIdentity: nextIdentity.length > 0 ? nextIdentity : null });
+        }
+        setActiveTab('deck');
+        window.scrollTo?.({ top: 0, behavior: 'smooth' });
+      });
     },
-    [handleSetCommander],
+    [deck.id, deck.lockSearchToCommanderIdentity, resolveCards, switchDeck, updateFilter],
   );
 
-  const handleExploreSynergiesInCatalog = useCallback(
-    (card: CompactCard) => {
-      const nextFilter = buildHomeSynergyFilter(card, deck);
-      setRippleSeedCards([card]);
-      setHideDeckCardsInRipple(false);
-      updateFilter(
-        {
-          ...nextFilter,
-          pageSize: filter.pageSize,
-        },
-        { immediate: true },
-      );
-      setActiveTab('search');
-      window.scrollTo?.({ top: 0, behavior: 'smooth' });
-    },
-    [deck, filter.pageSize, updateFilter],
-  );
+  const handleImportFeaturedDeck = useCallback(
+    (
+      featured: FeaturedDeckRecord,
+      commanders: CompactCard[],
+      mainboard: Record<string, DeckCardEntry>,
+    ) => {
+      const now = new Date().toISOString();
+      const attribution = formatFeaturedDeckSource(featured);
+      const sourceNote = featured.sourceUrl
+        ? `Imported from ${attribution} (${featured.sourceUrl}).`
+        : `Imported from ${attribution}.`;
+      const description = featured.summary
+        ? `${featured.summary}\n\n${sourceNote}`
+        : sourceNote;
 
-  const handleSearchQueryInCatalog = useCallback(
-    (query: string) => {
-      updateFilter(
-        {
-          query,
-          commanderOnly: false,
-          partnerType: null,
-          page: 1,
-        },
-        { immediate: true },
+      const draft: DeckDraft = {
+        id: generateDeckId(),
+        name: featured.name,
+        description,
+        commanders,
+        mainboard,
+        sideboard: {},
+        lockSearchToCommanderIdentity: true,
+        synergyThemes: featured.themes.slice(0, 8),
+        visibility: 'private',
+        revision: 0,
+        syncStatus: 'local',
+        createdAt: now,
+        updatedAt: now,
+      };
+      const nextIdentity = loadDeckDraft(
+        draft,
+        `Imported "${featured.name}" into your Studio.`,
       );
-      setActiveTab('search');
+      updateFilter({
+        colorIdentity: draft.commanders.length > 0 ? nextIdentity : null,
+      });
+      setActiveTab('deck');
       window.scrollTo?.({ top: 0, behavior: 'smooth' });
     },
-    [updateFilter],
+    [loadDeckDraft, updateFilter],
   );
 
   const handleRippleModeChange = useCallback(
@@ -1422,30 +1453,21 @@ export function App() {
         </div>
       )}
 
-      {/* Workspace Switch: Home Launchpad vs Catalog Search vs Full Deck Studio */}
+      {/* Workspace Switch: Home Discovery vs Catalog Search vs Full Deck Studio */}
       {activeTab === 'home' ? (
         <HomeLandingView
           deck={deck}
           savedDecks={savedDecks}
-          analytics={analytics}
-          totalCardCount={totalCardCount}
           syncReady={isReady}
+          suppressModalEscape={Boolean(inspectedMatch)}
           resolveCards={resolveCards}
-          runOneOffSearch={runOneOffSearch}
-          getCardQuantity={getCardQuantity}
-          isCommander={isCommander}
-          onSetCommander={handleSetCommanderOnHome}
-          onAddPartner={handleAddPartner}
-          onAddCard={addCard}
+          onStartNewDeck={handleStartNewDeckFromHome}
+          onOpenImportModal={() => setDeckManagerTab('import-export')}
+          onBrowseCatalog={() => setActiveTab('search')}
+          onResumeDeck={handleResumeDeckFromHome}
+          onOpenAllDecks={() => setDeckManagerTab('decks')}
+          onImportFeaturedDeck={handleImportFeaturedDeck}
           onInspectCard={handleInspectRawCard}
-          onExploreSynergiesInCatalog={handleExploreSynergiesInCatalog}
-          onSearchQueryInCatalog={handleSearchQueryInCatalog}
-          onQuickFilterRole={handleQuickFilterRole}
-          onChooseCommander={handleChooseCommander}
-          onOpenStudio={() => setActiveTab('deck')}
-          onSwitchDeck={(deckId) => {
-            void handleSwitchDeck(deckId);
-          }}
         />
       ) : activeTab === 'search' ? (
         <div className="mx-auto flex max-w-[2400px] items-start gap-5 px-4 pb-4 pt-0 2xl:px-6">

@@ -1,979 +1,296 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { shouldRenderLegalFooter } from '../App.js';
-import { ActiveFilterBar } from '../components/ActiveFilterBar.js';
+import { FeaturedDeckModal, groupSnapshotEntries } from '../components/FeaturedDeckModal.js';
 import { HeaderBar } from '../components/HeaderBar.js';
+import { HomeLandingView } from '../components/HomeLandingView.js';
 import {
-  buildHomeSynergyFilter,
-  computeBiggestDeckGap,
-  HomeLandingView,
-  selectTopSynergyMatches,
-  shouldShowActiveDeckBar,
-} from '../components/HomeLandingView.js';
+  formatRelativeUpdatedAt,
+  selectLastEditedDeck,
+} from '../components/ResumeDeckCard.js';
 import type { SavedDeckRecord } from '../db/cardDb.js';
-import { computeDeckAnalytics, type DeckAnalyticsReport } from '../deck/deckAnalytics.js';
-import { CardSearchEngine } from '../search/searchEngine.js';
-import type { CompactCard, ManaColor } from '../types/card.js';
-import type { DeckDraft } from '../types/deck.js';
-import {
-  DEFAULT_SEARCH_FILTER,
-  type ScoredCardMatch,
-  type SearchResponsePayload,
-  type SyncStatusPayload,
-} from '../types/search.js';
+import { shuffleFeaturedDecks } from '../hooks/useFeaturedDecks.js';
+import { deriveArtCropImageUrl, type CompactCard } from '../types/card.js';
+import type { DeckCardEntry, DeckDraft } from '../types/deck.js';
+import type { FeaturedDeckRecord } from '../types/featuredDeck.js';
 
-function makeCard(
-  overrides: Partial<CompactCard> & { id: string; name: string },
-): CompactCard {
+function makeCard(overrides: Partial<CompactCard> & { id: string; name: string }): CompactCard {
+  const { id, name, ...rest } = overrides;
   return {
-    oracleId: `oracle-${overrides.id}`,
-    manaCost: '{2}',
-    cmc: 2,
-    typeLine: 'Artifact',
-    oracleText: '',
-    colors: [],
-    colorIdentity: [],
-    keywords: [],
-    edhrecRank: 50,
-    priceUsd: 2.5,
-    imageNormal: '',
-    imageSmall: '',
-    layout: 'normal',
-    isCommanderEligible: false,
-    roles: [],
-    themes: [],
-    ...overrides,
+    id,
+    oracleId: rest.oracleId ?? `oracle-${id}`,
+    name,
+    manaCost: rest.manaCost ?? '{2}{G}',
+    cmc: rest.cmc ?? 3,
+    typeLine: rest.typeLine ?? 'Creature — Elf',
+    oracleText: rest.oracleText ?? '',
+    colors: rest.colors ?? ['G'],
+    colorIdentity: rest.colorIdentity ?? ['G'],
+    keywords: rest.keywords ?? [],
+    edhrecRank: rest.edhrecRank ?? 200,
+    priceUsd: rest.priceUsd ?? 2.5,
+    imageNormal: rest.imageNormal ?? 'https://cards.scryfall.io/normal/front/1/2/1234.jpg',
+    imageSmall: rest.imageSmall ?? 'https://cards.scryfall.io/small/front/1/2/1234.jpg',
+    layout: rest.layout ?? 'normal',
+    isCommanderEligible: rest.isCommanderEligible ?? false,
+    roles: rest.roles ?? [],
+    themes: rest.themes ?? [],
+    ...rest,
   };
 }
 
-function makeDeck(overrides: Partial<DeckDraft> = {}): DeckDraft {
+function makeEmptyDraft(overrides: Partial<DeckDraft> = {}): DeckDraft {
   return {
-    id: 'deck-home-1',
-    name: 'Test Commander Brew',
-    commanders: [],
-    mainboard: {},
-    sideboard: {},
+    id: overrides.id ?? 'deck-starter',
+    name: overrides.name ?? 'Untitled Commander Deck',
+    commanders: overrides.commanders ?? [],
+    mainboard: overrides.mainboard ?? {},
+    sideboard: overrides.sideboard ?? {},
     lockSearchToCommanderIdentity: true,
-    createdAt: '2026-11-16T00:00:00.000Z',
-    updatedAt: '2026-11-16T00:00:00.000Z',
+    createdAt: '2026-12-10T00:00:00.000Z',
+    updatedAt: overrides.updatedAt ?? '2026-12-10T00:00:00.000Z',
     ...overrides,
   };
 }
 
 function makeSavedRecord(overrides: Partial<SavedDeckRecord> = {}): SavedDeckRecord {
   return {
-    id: 'deck-home-1',
-    name: 'Test Commander Brew',
-    commanderIds: [],
-    mainboard: {},
-    sideboard: {},
-    createdAt: '2026-11-16T00:00:00.000Z',
-    updatedAt: '2026-11-16T00:00:00.000Z',
+    id: overrides.id ?? 'saved-1',
+    name: overrides.name ?? 'Untitled Commander Deck',
+    commanderIds: overrides.commanderIds ?? [],
+    mainboard: overrides.mainboard ?? {},
+    sideboard: overrides.sideboard ?? {},
+    createdAt: '2026-12-10T00:00:00.000Z',
+    updatedAt: overrides.updatedAt ?? '2026-12-10T00:00:00.000Z',
     ...overrides,
   };
 }
 
-function makeAnalytics(overrides: Partial<DeckAnalyticsReport> = {}): DeckAnalyticsReport {
-  const base = computeDeckAnalytics(makeDeck());
+function makeFeaturedDeck(idx: number): FeaturedDeckRecord {
   return {
-    ...base,
-    ...overrides,
-    roleCounts: {
-      ...base.roleCounts,
-      ...overrides.roleCounts,
-    },
+    id: `featured-${idx}`,
+    name: `Featured Commander List ${idx}`,
+    author: idx % 3 === 0 ? '@rippleplayer' : `brewer_${idx}`,
+    source: idx % 3 === 0 ? 'ripple99' : idx % 3 === 1 ? 'precon' : 'archidekt',
+    sourceUrl: idx % 3 === 2 ? `https://archidekt.com/decks/${idx}` : undefined,
+    publishedAt: '2026-12-10T00:00:00.000Z',
+    updatedAt: '2026-12-15T00:00:00.000Z',
+    commanderIds: ['cmd-meren'],
+    mainboard: { 'card-sol-ring': 1, 'card-swamp': 98 },
+    colorIdentity: ['B', 'G'],
+    badges: idx % 3 === 0 ? ['community', 'budget'] : ['precon', 'starter-friendly'],
+    themes: ['graveyard', 'sacrifice'],
+    summary: `Play creatures, sacrifice them for value, and recur threats with Meren (#${idx}).`,
+    estimatedPriceUsd: 78 + idx,
+    avgCmc: 2.95,
+    roleSummary: { lands: 36, ramp: 10, draw: 10, removal: 8, wipe: 3 },
+    qualityScore: 90 - idx,
   };
 }
 
-const READY_SYNC: SyncStatusPayload = {
-  stage: 'ready',
-  progressPercent: 100,
-  message: 'Ready',
-};
+describe('Overhauled Home Tab & Deck Discovery', () => {
+  const meren = makeCard({
+    id: 'cmd-meren',
+    name: 'Meren of Clan Nel Toth',
+    manaCost: '{2}{B}{G}',
+    cmc: 4,
+    typeLine: 'Legendary Creature — Human Shaman',
+    colors: ['B', 'G'],
+    colorIdentity: ['B', 'G'],
+    isCommanderEligible: true,
+  });
 
-const noopResolveCards = async () => ({ byId: {}, byName: {} });
-const noopRunOneOffSearch = async (): Promise<SearchResponsePayload> => ({
-  requestId: 1,
-  matches: [],
-  totalMatches: 0,
-  page: 1,
-  pageSize: 16,
-  totalPages: 1,
-  executionTimeMs: 0,
-});
+  const solRing = makeCard({
+    id: 'card-sol-ring',
+    name: 'Sol Ring',
+    manaCost: '{1}',
+    cmc: 1,
+    typeLine: 'Artifact',
+    colors: [],
+    colorIdentity: [],
+    roles: ['ramp'],
+    priceUsd: 1.5,
+  });
 
-describe('HomeLandingView & Minimal Home Header', () => {
-  it('renders minimal HeaderBar on Home while keeping full HeaderBar in Catalog and Studio', () => {
-    const cmd = makeCard({
-      id: 'cmd-meren',
-      name: 'Meren of Clan Nel Toth',
-      colorIdentity: ['B', 'G'],
-      isCommanderEligible: true,
+  const swamp = makeCard({
+    id: 'card-swamp',
+    name: 'Swamp',
+    manaCost: '',
+    cmc: 0,
+    typeLine: 'Basic Land — Swamp',
+    colors: [],
+    colorIdentity: ['B'],
+    maxCopies: null,
+    priceUsd: 0.1,
+  });
+
+  it('derives Scryfall art_crop URL cleanly from imageNormal', () => {
+    expect(
+      deriveArtCropImageUrl('https://cards.scryfall.io/normal/front/1/2/1234.jpg'),
+    ).toBe('https://cards.scryfall.io/art_crop/front/1/2/1234.jpg');
+    expect(deriveArtCropImageUrl('')).toBe('');
+  });
+
+  it('omits "Pick up where you left off" for brand-new visitors with untouched starter decks', () => {
+    const emptyDraft = makeEmptyDraft();
+    const untouchedRecord = makeSavedRecord({ id: emptyDraft.id });
+
+    expect(selectLastEditedDeck([untouchedRecord], emptyDraft)).toBeNull();
+
+    const decks = Array.from({ length: 15 }, (_, i) => makeFeaturedDeck(i + 1));
+    const html = renderToStaticMarkup(
+      <HomeLandingView
+        deck={emptyDraft}
+        savedDecks={[untouchedRecord]}
+        syncReady={true}
+        initialFeaturedDecks={decks}
+        initialResolvedCards={{ [meren.id]: meren }}
+        resolveCards={vi.fn(async () => ({ byId: {}, byName: {} }))}
+        onStartNewDeck={vi.fn()}
+        onOpenImportModal={vi.fn()}
+        onBrowseCatalog={vi.fn()}
+        onResumeDeck={vi.fn()}
+        onOpenAllDecks={vi.fn()}
+        onImportFeaturedDeck={vi.fn()}
+        onInspectCard={vi.fn()}
+      />,
+    );
+
+    // Spacious Hero Brand Slot + 3 quiet utility buttons, no legacy search input or filter tabs
+    expect(html).toContain('data-testid="home-hero-brand-slot"');
+    expect(html).toContain('Build Decks, Not Piles.');
+    expect(html).toContain('New Deck');
+    expect(html).toContain('Import List');
+    expect(html).toContain('Browse Catalog');
+    expect(html).not.toContain('Search Any Card. See Its Top Synergies.');
+    expect(html).not.toContain('<input');
+
+    // No resume card for new users
+    expect(html).not.toContain('Pick up where you left off');
+
+    // Pure trending grid shows first 12 cards + Show More + Shuffle
+    expect(html).toContain('Featured Commander List 1');
+    expect(html).toContain('Featured Commander List 12');
+    expect(html).not.toContain('Featured Commander List 13');
+    expect(html).toContain('Show More Decks');
+    expect(html).toContain('Shuffle');
+  });
+
+  it('shows "Pick up where you left off" with the most recently edited deck for returning users', () => {
+    const olderDeck = makeSavedRecord({
+      id: 'deck-older',
+      name: 'Older Brew',
+      commanderIds: [meren.id],
+      mainboard: { [swamp.id]: 40 },
+      updatedAt: '2026-12-11T10:00:00.000Z',
     });
-    const baseProps = {
-      query: '',
-      onQueryChange: () => {},
-      onTabChange: () => {},
-      commanders: [cmd],
-      totalDeckCards: 42,
-      syncStatus: READY_SYNC,
-      onOpenDeckDrawer: () => {},
-      onOpenDeckManager: () => {},
-      onOpenScanner: () => {},
-      onOpenFriends: () => {},
-      onOpenCloudAuthOrAccount: () => {},
-      onMatchCommanderSynergy: () => {},
-      onFindPartner: () => {},
-      onClearCommanders: () => {},
-    };
+    const newestDeck = makeSavedRecord({
+      id: 'deck-newest',
+      name: 'Meren Reanimator',
+      commanderIds: [meren.id],
+      mainboard: { [swamp.id]: 36, [solRing.id]: 1 },
+      updatedAt: '2026-12-15T18:00:00.000Z',
+    });
 
-    const homeHtml = renderToStaticMarkup(<HeaderBar {...baseProps} activeTab="home" />);
-    expect(homeHtml).toContain('>Home<');
-    expect(homeHtml).toContain('>Catalog<');
-    expect(homeHtml).toContain('>Studio<');
-    expect(homeHtml).toContain('>Collections<');
-    expect(homeHtml).toContain('>Decks<');
-    expect(homeHtml).toContain('>Friends<');
-    expect(homeHtml).toContain('>Sign In<');
-    // Stripped secondary chrome on Home
-    expect(homeHtml).not.toContain('Search name, type, or');
-    expect(homeHtml).not.toContain('>Audit<');
-    expect(homeHtml).not.toContain('42/100');
-    expect(homeHtml).not.toContain('aria-label="Clear commander"');
-    expect(homeHtml).not.toContain('aria-label="Open filters"');
-
-    const catalogHtml = renderToStaticMarkup(<HeaderBar {...baseProps} activeTab="search" />);
-    expect(catalogHtml).toContain('Search name, type, or');
-    expect(catalogHtml).not.toContain('>Audit<');
-    expect(catalogHtml).toContain('42/100');
-    expect(catalogHtml).toContain('aria-label="Clear commander"');
-    // Mobile filter button lives in ActiveFilterBar, never inside HeaderBar
-    expect(catalogHtml).not.toContain('aria-label="Open filters"');
-
-    // Collections tab label is always visible (not hidden on mobile)
-    expect(catalogHtml).not.toContain('hidden sm:inline">Collections');
-    expect(homeHtml).not.toContain('hidden sm:inline">Collections');
-
-    // Persistent global actions stay grouped contiguously AFTER contextual Deck X/100 button
-    const deckBtnIdx = catalogHtml.indexOf('42/100');
-    const scanBtnIdx = catalogHtml.indexOf('data-testid="header-scan-button"');
-    const decksBtnIdx = catalogHtml.indexOf('>Decks<');
-    const friendsBtnIdx = catalogHtml.indexOf('>Friends<');
-    const signInBtnIdx = catalogHtml.indexOf('>Sign In<');
-    expect(deckBtnIdx).toBeGreaterThan(-1);
-    expect(scanBtnIdx).toBeGreaterThan(deckBtnIdx);
-    expect(decksBtnIdx).toBeGreaterThan(scanBtnIdx);
-    expect(friendsBtnIdx).toBeGreaterThan(decksBtnIdx);
-    expect(signInBtnIdx).toBeGreaterThan(friendsBtnIdx);
-
-    const studioHtml = renderToStaticMarkup(<HeaderBar {...baseProps} activeTab="deck" />);
-    expect(studioHtml).toContain('Search name, type, or');
-    expect(studioHtml).not.toContain('>Audit<');
-    expect(studioHtml).toContain('42/100');
-    expect(studioHtml).not.toContain('aria-label="Open filters"');
-
-    const collectionsHtml = renderToStaticMarkup(
-      <HeaderBar {...baseProps} activeTab="collections" />,
-    );
-    expect(collectionsHtml).toContain('Search name, type, or');
-    expect(collectionsHtml).toContain('42/100');
-    expect(collectionsHtml).not.toContain('aria-label="Open filters"');
-  });
-
-  it('renders mobile Filters trigger with active filter count inside ActiveFilterBar', () => {
-    const emptySearchResult: SearchResponsePayload = {
-      requestId: 1,
-      matches: [],
-      totalMatches: 0,
-      page: 1,
-      pageSize: 48,
-      totalPages: 1,
-      executionTimeMs: 0,
-    };
-
-    const htmlWithFilters = renderToStaticMarkup(
-      <ActiveFilterBar
-        filter={{
-          ...DEFAULT_SEARCH_FILTER,
-          query: 'sol',
-          roles: ['ramp'],
-          maxPriceUsd: 5,
-        }}
-        searchResult={emptySearchResult}
-        isSearching={false}
-        viewMode="standard"
-        onViewModeChange={() => {}}
-        onUpdateFilter={() => {}}
-        onResetFilters={() => {}}
-        onOpenMobileFilters={() => {}}
-      />,
-    );
-    expect(htmlWithFilters).toContain('data-testid="catalog-mobile-filters-button"');
-    expect(htmlWithFilters).toContain('aria-label="Open filters"');
-    expect(htmlWithFilters).toContain('>Filters<');
-    // Count reflects sidebar filters (role + maxPriceUsd = 2), excluding plain text search query
-    expect(htmlWithFilters).toContain('data-testid="catalog-mobile-filters-count"');
-    expect(htmlWithFilters).toContain('>2<');
-
-    const htmlNoFilters = renderToStaticMarkup(
-      <ActiveFilterBar
-        filter={DEFAULT_SEARCH_FILTER}
-        searchResult={emptySearchResult}
-        isSearching={false}
-        viewMode="standard"
-        onViewModeChange={() => {}}
-        onUpdateFilter={() => {}}
-        onResetFilters={() => {}}
-        onOpenMobileFilters={() => {}}
-      />,
-    );
-    expect(htmlNoFilters).toContain('data-testid="catalog-mobile-filters-button"');
-    expect(htmlNoFilters).not.toContain('data-testid="catalog-mobile-filters-count"');
-  });
-
-  it('keeps Filters, Sort, and View mode inside a top-level sticky mobile bar beneath HeaderBar', () => {
-    const emptySearchResult: SearchResponsePayload = {
-      requestId: 1,
-      matches: [],
-      totalMatches: 42,
-      page: 1,
-      pageSize: 48,
-      totalPages: 1,
-      executionTimeMs: 0,
-    };
+    const selected = selectLastEditedDeck([olderDeck, newestDeck], makeEmptyDraft());
+    expect(selected?.id).toBe('deck-newest');
+    expect(selected?.totalCards).toBe(38);
 
     const html = renderToStaticMarkup(
-      <ActiveFilterBar
-        filter={{
-          ...DEFAULT_SEARCH_FILTER,
-          roles: ['ramp'],
-        }}
-        searchResult={emptySearchResult}
-        isSearching={false}
-        viewMode="compact"
-        onViewModeChange={() => {}}
-        onUpdateFilter={() => {}}
-        onResetFilters={() => {}}
-        onOpenMobileFilters={() => {}}
+      <HomeLandingView
+        deck={makeEmptyDraft()}
+        savedDecks={[olderDeck, newestDeck]}
+        syncReady={true}
+        initialFeaturedDecks={[makeFeaturedDeck(1)]}
+        initialResolvedCards={{ [meren.id]: meren }}
+        resolveCards={vi.fn(async () => ({ byId: {}, byName: {} }))}
+        onStartNewDeck={vi.fn()}
+        onOpenImportModal={vi.fn()}
+        onBrowseCatalog={vi.fn()}
+        onResumeDeck={vi.fn()}
+        onOpenAllDecks={vi.fn()}
+        onImportFeaturedDeck={vi.fn()}
+        onInspectCard={vi.fn()}
       />,
     );
 
-    // Sticky controls bar must be the root sibling element (not trapped inside a short wrapper)
-    expect(html.startsWith('<div data-testid="catalog-sticky-controls"')).toBe(true);
-    expect(html).toContain('sticky');
-    expect(html).toContain('--app-header-height');
-    expect(html).toContain('lg:static');
-
-    // Filters, Sort, and View mode all live inside the sticky bar before the chips block
-    const filtersIdx = html.indexOf('data-testid="catalog-mobile-filters-button"');
-    const sortIdx = html.indexOf('aria-label="Sort cards"');
-    const viewIdx = html.indexOf('aria-label="View mode"');
-    const chipIdx = html.indexOf('aria-label="Remove Role: Ramp filter"');
-    expect(filtersIdx).toBeGreaterThan(0);
-    expect(sortIdx).toBeGreaterThan(filtersIdx);
-    expect(viewIdx).toBeGreaterThan(sortIdx);
-    expect(chipIdx).toBeGreaterThan(viewIdx);
-    expect(html).toContain('aria-label="Compact visual grid" aria-pressed="true"');
+    expect(html).toContain('Pick up where you left off');
+    expect(html).toContain('Meren Reanimator');
+    expect(html).toContain('38/100');
+    expect(html).toContain('Open in Studio');
+    expect(html).toContain('All Decks (2)');
   });
 
-  it('builds synergy filters properly for Commanders, colorless Commanders, and Non-Commanders', () => {
-    const urCmd = makeCard({
-      id: 'cmd-veyran',
-      name: 'Veyran, Voice of Duality',
-      colorIdentity: ['U', 'R'],
-      isCommanderEligible: true,
-      themes: ['spellslinger', 'magecraft'],
-    });
-    const bgCmd = makeCard({
-      id: 'cmd-meren',
-      name: 'Meren of Clan Nel Toth',
-      colorIdentity: ['B', 'G'],
-      isCommanderEligible: true,
-      themes: ['aristocrats', 'reanimator'],
-    });
-    const colorlessCmd = makeCard({
-      id: 'cmd-kozilek',
-      name: 'Kozilek, the Great Distortion',
-      colorIdentity: [],
-      isCommanderEligible: true,
-      themes: ['big-mana'],
-    });
-    const nonCmd = makeCard({
-      id: 'card-scales',
-      name: 'Hardened Scales',
-      colorIdentity: ['G'],
-      isCommanderEligible: false,
-      themes: ['plus-one-counters'],
-    });
+  it('formats relative edit timestamps cleanly and shuffles deck order without keeping the same lead deck', () => {
+    const now = Date.parse('2026-12-15T20:00:00.000Z');
+    expect(formatRelativeUpdatedAt('2026-12-15T19:59:30.000Z', now)).toBe('Edited just now');
+    expect(formatRelativeUpdatedAt('2026-12-15T19:40:00.000Z', now)).toBe('Edited 20m ago');
+    expect(formatRelativeUpdatedAt('2026-12-15T16:00:00.000Z', now)).toBe('Edited 4h ago');
+    expect(formatRelativeUpdatedAt('2026-12-13T20:00:00.000Z', now)).toBe('Edited 2d ago');
 
-    // 1. Previewing a Commander always scopes to that previewed Commander's identity (even if another Commander is active)
-    const activeUrDeck = makeDeck({ commanders: [urCmd], lockSearchToCommanderIdentity: true });
-    const merenFilter = buildHomeSynergyFilter(bgCmd, activeUrDeck);
-    expect(merenFilter).toEqual({
-      ...DEFAULT_SEARCH_FILTER,
-      colorIdentity: ['B', 'G'],
-      commanderOnly: false,
-      partnerType: null,
-      rippleSeedIds: ['cmd-meren'],
-      rippleMode: 'all',
-      rippleHookKey: null,
-      themes: merenFilter.themes,
-      themeQuery: '',
-      excludeCardIds: ['cmd-meren'],
-      sortBy: 'synergy',
-      page: 1,
-      pageSize: 16,
-    });
-    expect(merenFilter.themes.length).toBeGreaterThan(0);
-
-    // 2. Colorless Commander sets empty array [] rather than null
-    const colorlessFilter = buildHomeSynergyFilter(colorlessCmd, activeUrDeck);
-    expect(colorlessFilter.colorIdentity).toEqual([]);
-
-    // 3. Non-Commander with locked active Commander inherits active Commander's identity
-    const nonCmdLocked = buildHomeSynergyFilter(nonCmd, activeUrDeck);
-    expect(nonCmdLocked.colorIdentity).toEqual(['U', 'R']);
-    expect(nonCmdLocked.rippleSeedIds).toEqual(['card-scales']);
-
-    // 4. Non-Commander with unlocked identity or empty deck leaves colorIdentity null
-    const unlockedDeck = makeDeck({ commanders: [urCmd], lockSearchToCommanderIdentity: false });
-    expect(buildHomeSynergyFilter(nonCmd, unlockedDeck).colorIdentity).toBeNull();
-    expect(buildHomeSynergyFilter(nonCmd, makeDeck()).colorIdentity).toBeNull();
+    const decks = Array.from({ length: 6 }, (_, i) => makeFeaturedDeck(i + 1));
+    const shuffled = shuffleFeaturedDecks(decks, () => 0.42);
+    expect(shuffled).toHaveLength(6);
+    expect(shuffled[0]!.id).not.toBe(decks[0]!.id);
   });
 
-  it('selects top synergy matches while excluding basics, self, duplicate oracleIds, and edge limits', () => {
-    const seed = makeCard({
-      id: 'seed-1',
-      oracleId: 'oracle-seed',
-      name: 'Meren of Clan Nel Toth',
-    });
-
-    const candidates: ScoredCardMatch[] = [
-      {
-        card: makeCard({ id: 'basic-swamp', name: 'Swamp', typeLine: 'Basic Land — Swamp' }),
-        synergyScore: 100,
-        matchedReasons: [],
-      },
-      {
-        card: makeCard({
-          id: 'basic-snow',
-          name: 'Snow-Covered Forest',
-          typeLine: 'Basic Snow Land — Forest',
-        }),
-        synergyScore: 99,
-        matchedReasons: [],
-      },
-      {
-        card: makeCard({ id: 'seed-1', oracleId: 'oracle-seed', name: 'Meren Exact ID' }),
-        synergyScore: 98,
-        matchedReasons: [],
-      },
-      {
-        card: makeCard({
-          id: 'seed-reprint',
-          oracleId: 'oracle-seed',
-          name: 'Meren Secret Lair',
-        }),
-        synergyScore: 97,
-        matchedReasons: [],
-      },
-      {
-        card: makeCard({ id: 'syn-1', oracleId: 'oracle-a', name: 'Sakura-Tribe Elder' }),
-        synergyScore: 95,
-        matchedReasons: [],
-      },
-      {
-        card: makeCard({
-          id: 'syn-1-reprint',
-          oracleId: 'oracle-a',
-          name: 'Sakura-Tribe Elder (PLST)',
-        }),
-        synergyScore: 94,
-        matchedReasons: [],
-      },
-      {
-        // Empty oracleId should NOT collide with other empty-oracleId cards
-        card: makeCard({ id: 'syn-2', oracleId: '', name: 'Spore Frog' }),
-        synergyScore: 90,
-        matchedReasons: [],
-      },
-      {
-        card: makeCard({ id: 'syn-3', oracleId: '', name: 'Plaguecrafter' }),
-        synergyScore: 88,
-        matchedReasons: [],
-      },
-      {
-        card: makeCard({ id: 'syn-4', oracleId: 'oracle-d', name: 'Syr Konrad, the Grim' }),
-        synergyScore: 85,
-        matchedReasons: [],
-      },
-      {
-        card: makeCard({ id: 'syn-5', oracleId: 'oracle-e', name: 'Grim Haruspex' }),
-        synergyScore: 80,
-        matchedReasons: [],
-      },
-    ];
-
-    expect(
-      selectTopSynergyMatches(candidates, seed).map((m) => m.card.name),
-    ).toEqual([
-      'Sakura-Tribe Elder',
-      'Spore Frog',
-      'Plaguecrafter',
-      'Syr Konrad, the Grim',
-    ]);
-
-    expect(selectTopSynergyMatches(candidates, seed, 2)).toHaveLength(2);
-    expect(selectTopSynergyMatches(candidates, seed, 0)).toEqual([]);
-    expect(selectTopSynergyMatches(candidates, seed, -1)).toEqual([]);
-    expect(selectTopSynergyMatches([], seed)).toEqual([]);
-  });
-
-  it('controls Active Deck bar visibility cleanly across brand-new and returning user states', () => {
-    const emptyDeck = makeDeck();
-    expect(shouldShowActiveDeckBar(emptyDeck, [])).toBe(false);
-    expect(shouldShowActiveDeckBar(emptyDeck, [makeSavedRecord()])).toBe(false);
-
-    // Zero-quantity stale record entries should not trigger the bar
-    expect(
-      shouldShowActiveDeckBar(
-        makeDeck({
-          mainboard: {
-            stale: { card: makeCard({ id: 'stale', name: 'Stale Card' }), quantity: 0 },
-          },
-        }),
-        [makeSavedRecord({ mainboard: { stale: 0 }, sideboard: { other: 0 } })],
-      ),
-    ).toBe(false);
-
-    // Commander set -> show
-    expect(
-      shouldShowActiveDeckBar(
-        makeDeck({ commanders: [makeCard({ id: 'cmd', name: 'Atraxa', isCommanderEligible: true })] }),
-        [],
-      ),
-    ).toBe(true);
-
-    // Non-empty mainboard or sideboard -> show
-    expect(
-      shouldShowActiveDeckBar(
-        makeDeck({
-          mainboard: {
-            sol: { card: makeCard({ id: 'sol', name: 'Sol Ring' }), quantity: 1 },
-          },
-        }),
-        [],
-      ),
-    ).toBe(true);
-    expect(
-      shouldShowActiveDeckBar(
-        makeDeck({
-          sideboard: {
-            maybe: { card: makeCard({ id: 'maybe', name: 'Maybeboard Card' }), quantity: 1 },
-          },
-        }),
-        [],
-      ),
-    ).toBe(true);
-
-    // Multiple saved decks -> show switcher even if empty
-    expect(
-      shouldShowActiveDeckBar(emptyDeck, [
-        makeSavedRecord({ id: 'd1', name: 'Deck 1' }),
-        makeSavedRecord({ id: 'd2', name: 'Deck 2' }),
-      ]),
-    ).toBe(true);
-
-    // Single saved deck with saved commander/cards -> show
-    expect(
-      shouldShowActiveDeckBar(emptyDeck, [makeSavedRecord({ commanderIds: ['cmd-1'] })]),
-    ).toBe(true);
-  });
-
-  it('computes the single highest-priority deck gap deterministically across edge cases', () => {
-    const cmd = makeCard({ id: 'cmd', name: 'Meren', isCommanderEligible: true });
-
-    // 1. Missing commander takes priority even when mainboard has gaps
-    expect(
-      computeBiggestDeckGap(
-        makeDeck({ commanders: [] }),
-        makeAnalytics({ totalCount: 15 }),
-      ),
-    ).toEqual({
-      kind: 'commander',
-      label: 'Pick a Commander in Catalog →',
-    });
-
-    // 2. Role deficits: picks largest deficit and breaks ties in order draw > ramp > removal > wipe
-    const deckWithCmd = makeDeck({ commanders: [cmd] });
-    const tieGap = computeBiggestDeckGap(
-      deckWithCmd,
-      makeAnalytics({
-        roleCounts: {
-          lands: 36,
-          draw: 2, // deficit 6
-          ramp: 2, // deficit 6 (tie -> draw wins)
-          removal: 0, // deficit 6
-          wipe: 0, // deficit 2
-          tutor: 0,
-          recursion: 0,
-          protection: 0,
-        },
-      }),
-    );
-    expect(tieGap).toEqual({
-      kind: 'role',
-      role: 'draw',
-      deficit: 6,
-      label: 'Fix Biggest Gap: +6 Card Draw →',
-    });
-
-    // Ramp has strictly largest deficit
-    expect(
-      computeBiggestDeckGap(
-        deckWithCmd,
-        makeAnalytics({
-          roleCounts: {
-            lands: 36,
-            draw: 6, // deficit 2
-            ramp: 1, // deficit 7
-            removal: 5, // deficit 1
-            wipe: 2, // deficit 0
-            tutor: 0,
-            recursion: 0,
-            protection: 0,
-          },
-        }),
-      ),
-    ).toEqual({
-      kind: 'role',
-      role: 'ramp',
-      deficit: 7,
-      label: 'Fix Biggest Gap: +7 Ramp →',
-    });
-
-    // Removal uses clean "Removal" wording
-    expect(
-      computeBiggestDeckGap(
-        deckWithCmd,
-        makeAnalytics({
-          roleCounts: {
-            lands: 36,
-            draw: 8,
-            ramp: 8,
-            removal: 1, // deficit 5
-            wipe: 2,
-            tutor: 0,
-            recursion: 0,
-            protection: 0,
-          },
-        }),
-      ),
-    ).toEqual({
-      kind: 'role',
-      role: 'removal',
-      deficit: 5,
-      label: 'Fix Biggest Gap: +5 Removal →',
-    });
-
-    // 3. Lands deficit once core spell roles are healthy
-    expect(
-      computeBiggestDeckGap(
-        deckWithCmd,
-        makeAnalytics({
-          totalCount: 60,
-          roleCounts: {
-            lands: 28, // deficit 6
-            draw: 8,
-            ramp: 8,
-            removal: 6,
-            wipe: 2,
-            tutor: 0,
-            recursion: 0,
-            protection: 0,
-          },
-        }),
-      ),
-    ).toEqual({
-      kind: 'role',
-      role: 'lands',
-      deficit: 6,
-      label: 'Fix Biggest Gap: +6 Lands →',
-    });
-
-    // 4. Healthy roles + lands, but < 100 cards -> Find Synergies
-    expect(
-      computeBiggestDeckGap(
-        deckWithCmd,
-        makeAnalytics({
-          totalCount: 78,
-          roleCounts: {
-            lands: 36,
-            draw: 10,
-            ramp: 10,
-            removal: 8,
-            wipe: 3,
-            tutor: 0,
-            recursion: 0,
-            protection: 0,
-          },
-        }),
-      ),
-    ).toEqual({
-      kind: 'synergy',
-      remainingSlots: 22,
-      label: 'Find Synergies (22 slots left) →',
-    });
-
-    // 5. Full 100-card healthy deck -> null (hides amber gap CTA)
-    expect(
-      computeBiggestDeckGap(
-        deckWithCmd,
-        makeAnalytics({
-          totalCount: 100,
-          roleCounts: {
-            lands: 36,
-            draw: 10,
-            ramp: 10,
-            removal: 8,
-            wipe: 3,
-            tutor: 0,
-            recursion: 0,
-            protection: 0,
-          },
-        }),
-      ),
-    ).toBeNull();
-  });
-
-  it('renders HomeLandingView cleanly across cold start, commander, partner, non-commander, and multi-deck edge cases', () => {
-    const meren = makeCard({
-      id: 'cmd-meren',
-      name: 'Meren of Clan Nel Toth',
-      manaCost: '{2}{B}{G}',
-      colorIdentity: ['B', 'G'] as ManaColor[],
-      isCommanderEligible: true,
-      priceUsd: 8.5,
-      imageNormal: 'https://cards.scryfall.io/normal/front/m/e/meren.jpg',
-      imageSmall: 'https://cards.scryfall.io/small/front/m/e/meren.jpg',
-    });
-    const partnerA = makeCard({
-      id: 'cmd-malcolm',
-      name: 'Malcolm, Keen-Eyed Navigator',
-      manaCost: '{2}{U}',
-      colorIdentity: ['U'] as ManaColor[],
-      isCommanderEligible: true,
-      partnerType: 'partner',
-    });
-    const partnerB = makeCard({
-      id: 'cmd-kediss',
-      name: 'Kediss, Emberclaw Familiar',
-      manaCost: '{1}{R}',
-      colorIdentity: ['R'] as ManaColor[],
-      isCommanderEligible: true,
-      partnerType: 'partner',
-    });
-    const nonCmd = makeCard({
-      id: 'card-scales',
-      name: 'Hardened Scales',
-      manaCost: '{G}',
-      colorIdentity: ['G'] as ManaColor[],
-      typeLine: 'Enchantment',
-      isCommanderEligible: false,
-    });
-
-    // Missing-image and null-price synergy card edge case
-    const unpricedNoImgSyn: ScoredCardMatch = {
-      card: makeCard({
-        id: 'syn-noimg',
-        name: 'Spore Frog',
-        manaCost: '{G}',
-        colorIdentity: ['G'] as ManaColor[],
-        typeLine: 'Creature — Frog',
-        priceUsd: null,
-        imageNormal: '',
-        imageSmall: '',
-      }),
-      synergyScore: 92,
-      matchedReasons: [],
-    };
-    const inDeckSyn: ScoredCardMatch = {
-      card: makeCard({
-        id: 'syn-ste',
-        name: 'Sakura-Tribe Elder',
-        manaCost: '{1}{G}',
-        colorIdentity: ['G'] as ManaColor[],
-        typeLine: 'Creature — Snake Shaman',
-        priceUsd: 1.4,
-        imageNormal: 'https://cards.scryfall.io/normal/front/s/t/ste.jpg',
-      }),
-      synergyScore: 95,
-      matchedReasons: [],
+  it('renders FeaturedDeckModal with gameplan, health snapshot, grouped cards, and import CTA', () => {
+    const featured = makeFeaturedDeck(1);
+    const mainboard: Record<string, DeckCardEntry> = {
+      [solRing.id]: { card: solRing, quantity: 1 },
+      [swamp.id]: { card: swamp, quantity: 36 },
     };
 
-    const emptyDeck = makeDeck();
-    const sharedProps = {
-      savedDecks: [],
-      analytics: computeDeckAnalytics(emptyDeck),
-      totalCardCount: 0,
-      syncReady: true,
-      resolveCards: noopResolveCards,
-      runOneOffSearch: noopRunOneOffSearch,
-      getCardQuantity: () => 0,
-      isCommander: () => false,
-      onSetCommander: () => {},
-      onAddPartner: () => {},
-      onAddCard: () => {},
-      onInspectCard: () => {},
-      onExploreSynergiesInCatalog: () => {},
-      onSearchQueryInCatalog: () => {},
-      onQuickFilterRole: () => {},
-      onChooseCommander: () => {},
-      onOpenStudio: () => {},
-      onSwitchDeck: () => {},
-    };
+    const byRole = groupSnapshotEntries(Object.values(mainboard), 'role');
+    expect(byRole.map((g) => g.label)).toEqual(['Ramp', 'Lands']);
 
-    // 1. Cold start empty state hides Active Deck bar and renders single search + sample pills
-    const coldHtml = renderToStaticMarkup(
-      <HomeLandingView {...sharedProps} deck={emptyDeck} initialSelectedCard={null} />,
-    );
-    expect(coldHtml).toContain('Search Any Card. See Its Top Synergies.');
-    expect(coldHtml).toContain('Surprise Me');
-    expect(coldHtml).toContain('Atraxa');
-    expect(coldHtml).toContain('Meren');
-    expect(coldHtml).toContain('Veyran');
-    expect(coldHtml).not.toContain('Active Deck');
-    expect(coldHtml).not.toContain('Core Synergies');
-    expect(coldHtml).not.toContain('On-Theme Ramp &amp; Draw');
-    expect(coldHtml).not.toContain('Budget Sleepers');
+    const byType = groupSnapshotEntries(Object.values(mainboard), 'type');
+    expect(byType.map((g) => g.label)).toEqual(['Artifacts', 'Lands']);
 
-    // 2. Selected Commander with missing-image/null-price synergy match & singleton already-in-deck card
-    const deckWithSte = makeDeck({
-      commanders: [meren],
-      mainboard: {
-        [inDeckSyn.card.id]: { card: inDeckSyn.card, quantity: 1 },
-      },
-    });
-    const merenHtml = renderToStaticMarkup(
-      <HomeLandingView
-        {...sharedProps}
-        deck={deckWithSte}
-        savedDecks={[
-          makeSavedRecord({ id: deckWithSte.id, name: 'Meren Aristocrats', commanderIds: [meren.id] }),
-          makeSavedRecord({ id: 'deck-2', name: 'Veyran Spells' }),
-        ]}
-        analytics={computeDeckAnalytics(deckWithSte)}
-        totalCardCount={2}
-        initialSelectedCard={meren}
-        initialSynergyMatches={[inDeckSyn, unpricedNoImgSyn]}
-        getCardQuantity={(id) => (id === inDeckSyn.card.id ? 1 : 0)}
-        isCommander={(id) => id === meren.id}
+    const html = renderToStaticMarkup(
+      <FeaturedDeckModal
+        deck={featured}
+        initialCommanders={[meren]}
+        initialMainboard={mainboard}
+        resolveCards={vi.fn(async () => ({ byId: {}, byName: {} }))}
+        onImportDeck={vi.fn()}
+        onInspectCard={vi.fn()}
+        onClose={vi.fn()}
       />,
     );
-    expect(merenHtml).toContain('Top Algorithmic Synergy Matches');
-    expect(merenHtml).toContain('In Command Zone');
-    expect(merenHtml).toContain('View All in Catalog');
-    expect(merenHtml).toContain('Sakura-Tribe Elder');
-    expect(merenHtml).toContain('$1.40');
-    expect(merenHtml).toContain('In Deck');
-    expect(merenHtml).toContain('Spore Frog');
-    expect(merenHtml).toContain('—');
-    expect(merenHtml).toContain('mtg-card-corners');
-    expect(merenHtml).toContain('aria-label="Switch active deck"');
-    expect(merenHtml).toContain('Meren Aristocrats');
-    expect(merenHtml).toContain('Veyran Spells');
-    expect(merenHtml).toContain('2/100');
-    expect(merenHtml).toContain('Fix Biggest Gap: +8 Card Draw');
-    expect(merenHtml).toContain('Open Studio');
 
-    // 3. Partner Commander preview offers Add Partner alongside Set as Commander
-    const partnerDeck = makeDeck({ commanders: [partnerA] });
-    const partnerHtml = renderToStaticMarkup(
-      <HomeLandingView
-        {...sharedProps}
-        deck={partnerDeck}
-        initialSelectedCard={partnerB}
-        initialSynergyMatches={[]}
-      />,
-    );
-    expect(partnerHtml).toContain('Add Partner');
-    expect(partnerHtml).toContain('Set as Commander');
-    expect(partnerHtml).toContain('No direct synergy matches found');
-
-    // 4. Non-commander card outside active Commander identity disables Add to Deck with reason
-    const nonCmdBlockedHtml = renderToStaticMarkup(
-      <HomeLandingView
-        {...sharedProps}
-        deck={partnerDeck}
-        initialSelectedCard={nonCmd}
-        initialSynergyMatches={[]}
-      />,
-    );
-    expect(nonCmdBlockedHtml).toContain('Add to Deck');
-    expect(nonCmdBlockedHtml).toContain('Outside Commander color identity');
-    expect(nonCmdBlockedHtml).not.toContain('Set as Commander');
-
-    // 5. Complete healthy 100-card deck hides amber gap CTA while keeping Open Studio
-    const healthyHtml = renderToStaticMarkup(
-      <HomeLandingView
-        {...sharedProps}
-        deck={partnerDeck}
-        analytics={makeAnalytics({
-          totalCount: 100,
-          roleCounts: {
-            lands: 36,
-            draw: 10,
-            ramp: 10,
-            removal: 8,
-            wipe: 3,
-            tutor: 0,
-            recursion: 0,
-            protection: 0,
-          },
-        })}
-        totalCardCount={100}
-      />,
-    );
-    expect(healthyHtml).toContain('100/100');
-    expect(healthyHtml).toContain('Open Studio');
-    expect(healthyHtml).not.toContain('Run 99 Audit');
-    expect(healthyHtml).not.toContain('Fix Biggest Gap');
+    expect(html).toContain('data-testid="featured-deck-modal"');
+    expect(html).toContain(featured.name);
+    expect(html).toContain(featured.summary);
+    expect(html).toContain('Est. Price');
+    expect(html).toContain('Avg MV');
+    expect(html).toContain('By Role');
+    expect(html).toContain('By Type');
+    expect(html).toContain('Sol Ring');
+    expect(html).toContain('Import &amp; Edit in Studio');
+    expect(html).toContain('Copy Decklist');
   });
 
-  it('executes Home synergy lookups for Commander, non-Commander, and Partner decks accurately', () => {
-    const meren = makeCard({
-      id: 'meren-id',
-      name: 'Meren of Clan Nel Toth',
-      manaCost: '{2}{B}{G}',
-      cmc: 4,
-      typeLine: 'Legendary Creature — Human Shaman',
-      oracleText: 'Whenever another creature you control dies, you get an experience counter. At the beginning of your end step, choose target creature card in your graveyard.',
-      colors: ['B', 'G'],
-      colorIdentity: ['B', 'G'],
-      isCommanderEligible: true,
-      themes: ['aristocrats', 'graveyard', 'sacrifice'],
-    });
-    const scales = makeCard({
-      id: 'scales-id',
-      name: 'Hardened Scales',
-      manaCost: '{G}',
-      cmc: 1,
-      typeLine: 'Enchantment',
-      oracleText: 'If one or more +1/+1 counters would be put on a creature you control, that many plus one +1/+1 counters are put on it instead.',
-      colors: ['G'],
-      colorIdentity: ['G'],
-      themes: ['plus-one-counters'],
-    });
-    const synCards: CompactCard[] = [
-      meren,
-      scales,
-      makeCard({
-        id: 'viscera',
-        name: 'Viscera Seer',
-        typeLine: 'Creature — Vampire Wizard',
-        oracleText: 'Sacrifice a creature: Scry 1.',
-        colors: ['B'],
-        colorIdentity: ['B'],
-        themes: ['sacrifice', 'aristocrats'],
-      }),
-      makeCard({
-        id: 'blood-artist',
-        name: 'Blood Artist',
-        typeLine: 'Creature — Vampire',
-        oracleText: 'Whenever Blood Artist or another creature dies, target player loses 1 life and you gain 1 life.',
-        colors: ['B'],
-        colorIdentity: ['B'],
-        themes: ['aristocrats'],
-      }),
-      makeCard({
-        id: 'sakura',
-        name: 'Sakura-Tribe Elder',
-        typeLine: 'Creature — Snake Shaman',
-        oracleText: 'Sacrifice Sakura-Tribe Elder: Search your library for a basic land card, put it onto the battlefield tapped.',
-        colors: ['G'],
-        colorIdentity: ['G'],
-        themes: ['sacrifice'],
-      }),
-      makeCard({
-        id: 'zulaport',
-        name: 'Zulaport Cutthroat',
-        typeLine: 'Creature — Human Rogue Ally',
-        oracleText: 'Whenever Zulaport Cutthroat or another creature you control dies, each opponent loses 1 life and you gain 1 life.',
-        colors: ['B'],
-        colorIdentity: ['B'],
-        themes: ['aristocrats'],
-      }),
-      makeCard({
-        id: 'plaguecrafter',
-        name: 'Plaguecrafter',
-        typeLine: 'Creature — Human Shaman',
-        oracleText: 'When Plaguecrafter enters, each player sacrifices a creature or planeswalker.',
-        colors: ['B'],
-        colorIdentity: ['B'],
-        themes: ['sacrifice', 'aristocrats'],
-      }),
-      makeCard({
-        id: 'branching',
-        name: 'Branching Evolution',
-        typeLine: 'Enchantment',
-        oracleText: 'If one or more +1/+1 counters would be put on a creature you control, twice that many +1/+1 counters are put on it instead.',
-        colors: ['G'],
-        colorIdentity: ['G'],
-        themes: ['plus-one-counters'],
-      }),
-      makeCard({
-        id: 'ozolith',
-        name: 'The Ozolith',
-        typeLine: 'Legendary Artifact',
-        oracleText: 'Whenever a creature you control leaves the battlefield, if it had counters on it, put those counters on The Ozolith.',
-        colors: [],
-        colorIdentity: [],
-        themes: ['plus-one-counters'],
-      }),
-      makeCard({
-        id: 'kalonian',
-        name: 'Kalonian Hydra',
-        typeLine: 'Creature — Hydra',
-        oracleText: 'Kalonian Hydra enters with four +1/+1 counters on it. Whenever Kalonian Hydra attacks, double the number of +1/+1 counters on each creature you control.',
-        colors: ['G'],
-        colorIdentity: ['G'],
-        themes: ['plus-one-counters'],
-      }),
-      makeCard({
-        id: 'rishkar',
-        name: 'Rishkar, Peema Renegade',
-        typeLine: 'Legendary Creature — Elf Druid',
-        oracleText: 'When Rishkar enters, put a +1/+1 counter on each of up to two target creatures.',
-        colors: ['G'],
-        colorIdentity: ['G'],
-        themes: ['plus-one-counters'],
-      }),
-    ];
+  it('keeps HeaderBar clean on Home and enables LegalFooter across all tabs including Home', () => {
+    const headerHtml = renderToStaticMarkup(
+      <HeaderBar
+        query=""
+        onQueryChange={vi.fn()}
+        activeTab="home"
+        onTabChange={vi.fn()}
+        commanders={[]}
+        totalDeckCards={0}
+        syncStatus={{ stage: 'ready', progressPercent: 100, message: 'Ready' }}
+        onOpenDeckDrawer={vi.fn()}
+        onOpenDeckManager={vi.fn()}
+        onMatchCommanderSynergy={vi.fn()}
+        onFindPartner={vi.fn()}
+        onClearCommanders={vi.fn()}
+      />,
+    );
 
-    const engine = new CardSearchEngine(synCards);
-    engine.ensureRippleIndex();
-
-    const merenFilter = buildHomeSynergyFilter(meren, makeDeck());
-    const merenRes = engine.search(merenFilter);
-    const merenTop4 = selectTopSynergyMatches(merenRes.matches, meren, 4);
-    expect(merenTop4).toHaveLength(4);
-    expect(merenTop4.some((m) => m.card.id === meren.id)).toBe(false);
-
-    const scalesFilter = buildHomeSynergyFilter(scales, makeDeck());
-    const scalesRes = engine.search(scalesFilter);
-    const scalesTop4 = selectTopSynergyMatches(scalesRes.matches, scales, 4);
-    expect(scalesTop4).toHaveLength(4);
-    expect(scalesTop4.some((m) => m.card.id === scales.id)).toBe(false);
-
-    // Partner deck merges both commanders' color identities when searching for a non-commander card
-    const partnerU = makeCard({ id: 'p-u', name: 'Thrasios', colorIdentity: ['U', 'G'], isCommanderEligible: true });
-    const partnerW = makeCard({ id: 'p-w', name: 'Tymna', colorIdentity: ['W', 'B'], isCommanderEligible: true });
-    const partnerFilter = buildHomeSynergyFilter(scales, makeDeck({ commanders: [partnerU, partnerW] }));
-    expect(partnerFilter.colorIdentity).toEqual(['W', 'U', 'B', 'G']);
-  });
-
-  it('omits LegalFooter on Home while keeping it on Catalog, Studio, and Collections', () => {
-    expect(shouldRenderLegalFooter('home')).toBe(false);
+    expect(headerHtml).not.toContain('Search name, type');
+    expect(shouldRenderLegalFooter('home')).toBe(true);
     expect(shouldRenderLegalFooter('search')).toBe(true);
     expect(shouldRenderLegalFooter('deck')).toBe(true);
     expect(shouldRenderLegalFooter('collections')).toBe(true);

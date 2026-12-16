@@ -185,6 +185,7 @@ export interface CloudProvider {
     expectedRevision: number,
   ): Promise<PushResult<CloudCardListRecord>>;
   getSharedDeckById(deckId: string): Promise<CloudDeckRecord | null>;
+  listPublicDecks?(maxCount?: number): Promise<CloudDeckRecord[]>;
   listFriendships(uid: string): Promise<FriendshipRecord[]>;
   sendFriendRequestByHandle(
     fromUid: string,

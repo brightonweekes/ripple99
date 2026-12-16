@@ -40,6 +40,10 @@ jobs:
       - name: Rebuild Scryfall catalog & paper backfill
         run: npm run build:cards
 
+      - name: Refresh nightly featured Commander decks
+        continue-on-error: true
+        run: npm run build:featured-decks
+
       - name: Run verification suite
         run: |
           npm run typecheck
@@ -56,8 +60,8 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add public/data/cards.min.json public/data/manifest.json public/data/commanders-og.json
-          git commit -m "chore(data): nightly Scryfall catalog update"
+          git add public/data/cards.min.json public/data/manifest.json public/data/commanders-og.json public/data/featured-decks.json
+          git commit -m "chore(data): nightly Scryfall catalog & featured decks update"
           git pull --rebase origin main
           git push origin HEAD:main
           echo "changed=true" >> "$GITHUB_OUTPUT"
