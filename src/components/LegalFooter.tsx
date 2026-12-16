@@ -27,8 +27,8 @@ export function LegalFooter({ defaultPolicyOpen = false }: LegalFooterProps) {
 
   return (
     <>
-      <footer className="mt-10 border-t border-slate-800/80 bg-slate-950/90 px-4 py-6 text-xs text-slate-400">
-        <div className="mx-auto flex max-w-[1600px] flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <footer className="mt-10 border-t border-slate-800/80 bg-slate-950/90 px-4 py-6 text-xs text-slate-400 2xl:px-6">
+        <div className="mx-auto flex max-w-[2400px] flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2 text-slate-300">
               <Ripple99Logo className="h-5 w-5" />

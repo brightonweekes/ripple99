@@ -415,7 +415,7 @@ export function CollectionsWorkspace({
     ALL_OWNED_COLLECTION_ID;
 
   return (
-    <div className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-4 px-4 py-4 lg:flex-row">
+    <div className="mx-auto flex w-full max-w-[2400px] flex-1 flex-col gap-4 px-4 py-4 lg:flex-row 2xl:px-6">
       {/* Left Sidebar: All Owned + User Collections */}
       <aside className="w-full shrink-0 space-y-3 lg:w-72">
         <div className="flex items-center justify-between">
@@ -1043,7 +1043,8 @@ export function CollectionsWorkspace({
             )}
           </div>
         ) : (
-          <div className="space-y-2">
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 items-start gap-2 2xl:grid-cols-2 4xl:grid-cols-3">
             {pagedItems.map((item) => {
               const catCard = catalogLookup[item.oracleId];
               const thumbUrl = item.scryfallId
@@ -1366,6 +1367,7 @@ export function CollectionsWorkspace({
                 </div>
               );
             })}
+            </div>
 
             {/* Pagination */}
             {totalPages > 1 && (

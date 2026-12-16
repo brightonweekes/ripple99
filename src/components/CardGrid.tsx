@@ -169,8 +169,8 @@ export function CardGrid({
 
   if (!searchResult) {
     return (
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
-        {Array.from({ length: 12 }).map((_, i) => (
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-6 4xl:grid-cols-8">
+        {Array.from({ length: 24 }).map((_, i) => (
           <div
             key={i}
             className="aspect-[5/7] animate-pulse rounded-xl border border-slate-800 bg-slate-900/50"
@@ -195,10 +195,10 @@ export function CardGrid({
 
   const gridClass =
     viewMode === 'detailed'
-      ? 'grid grid-cols-1 gap-3 xl:grid-cols-2'
+      ? 'grid grid-cols-1 gap-3 xl:grid-cols-2 4xl:grid-cols-3'
       : viewMode === 'compact'
-        ? 'grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-6 xl:grid-cols-8'
-        : 'grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6';
+        ? 'grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-4 xl:grid-cols-6 2xl:grid-cols-8 4xl:grid-cols-12'
+        : 'grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-6 4xl:grid-cols-8';
 
   const primaryCommander = commanders.length === 1 ? commanders[0] : undefined;
   const pageCapacity = searchResult.pageCapacity ?? CATALOG_MAX_CARDS_PER_PAGE;

@@ -123,7 +123,7 @@ export function HeaderBar({
       ref={headerRef}
       className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/92 backdrop-blur"
     >
-      <div className="mx-auto grid max-w-[1600px] grid-cols-[auto_1fr] items-center px-3 sm:px-4 md:grid-cols-[auto_auto_1fr] md:gap-x-3 xl:grid-cols-[auto_auto_minmax(0,1fr)_auto]">
+      <div className="mx-auto grid max-w-[2400px] grid-cols-[auto_1fr] items-center px-3 sm:px-4 md:grid-cols-[auto_auto_1fr] md:gap-x-3 xl:grid-cols-[auto_auto_minmax(0,1fr)_auto] 2xl:px-6">
         {/* Zone A: Brand (locked left across all tabs) */}
         <div className="col-start-1 row-start-1 flex h-12 shrink-0 items-center gap-2 whitespace-nowrap md:h-14">
           <Ripple99Logo className="h-7 w-7 sm:h-8 sm:w-8" />
@@ -203,7 +203,7 @@ export function HeaderBar({
         {!isHomeView && (
           <div className="col-span-2 row-start-3 flex min-w-0 flex-wrap items-center gap-2 border-t border-slate-800/70 py-2 md:col-span-3 md:row-start-2 md:h-12 md:flex-nowrap md:py-0 xl:col-span-1 xl:col-start-3 xl:row-start-1 xl:h-14 xl:border-t-0">
             {/* Global Search Box */}
-            <div className="relative order-1 min-w-0 flex-1 xl:max-w-md">
+            <div className="relative order-1 min-w-0 flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
               <input
                 ref={searchInputRef}
@@ -234,7 +234,7 @@ export function HeaderBar({
             {commanders.length > 0 && (
               <div className="order-3 flex h-8 min-w-0 basis-full items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-2 text-xs md:order-2 md:ml-auto md:basis-auto md:shrink-0">
                 <Crown className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-                <span className="min-w-0 flex-1 truncate font-semibold text-amber-100 md:max-w-[140px] md:flex-none xl:max-w-[110px] 2xl:max-w-[160px]">
+                <span className="min-w-0 flex-1 truncate font-semibold text-amber-100 md:max-w-[140px] md:flex-none xl:max-w-[110px] 2xl:max-w-[160px] 3xl:max-w-[220px] 4xl:max-w-[280px]">
                   {commanders.map((c) => c.name.split(',')[0]).join(' + ')}
                 </span>
                 <ColorIdentityBadges colors={combinedIdentity} size="xs" />
@@ -445,8 +445,8 @@ export function HeaderBar({
 
       {/* Sync Progress Bar */}
       {!isReady && (
-        <div className="border-t border-slate-800/80 bg-slate-900/80 px-4 py-1.5">
-          <div className="mx-auto flex max-w-[1600px] items-center gap-3 text-xs">
+        <div className="border-t border-slate-800/80 bg-slate-900/80 px-4 py-1.5 2xl:px-6">
+          <div className="mx-auto flex max-w-[2400px] items-center gap-3 text-xs">
             <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-800">
               <div
                 className="h-full bg-amber-400 transition-all duration-200"

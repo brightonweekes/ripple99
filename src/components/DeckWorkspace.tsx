@@ -300,7 +300,7 @@ export function DeckWorkspace({
   const currentDescription = deck.description ?? '';
 
   return (
-    <div className="mx-auto max-w-[1600px] space-y-4 px-4 py-4">
+    <div className="mx-auto max-w-[2400px] space-y-4 px-4 py-4 2xl:px-6">
       {/* Top Deck Toolbar */}
       <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
         <div className="flex min-w-[260px] flex-1 flex-wrap items-center gap-3">
@@ -523,8 +523,8 @@ export function DeckWorkspace({
         </section>
       )}
 
-      {/* Command Zone + Mana Curve */}
-      <div className="grid gap-4 lg:grid-cols-[1.2fr_1fr]">
+      {/* Dashboard Strip: Command Zone, Mana Curve, Pips vs Sources, Role Targets */}
+      <div className="grid gap-4 lg:grid-cols-2 3xl:grid-cols-4">
         {/* Command Zone Panel */}
         <section className="rounded-2xl border border-amber-500/30 bg-slate-900/60 p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -595,7 +595,7 @@ export function DeckWorkspace({
               </button>
             </div>
           ) : (
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 sm:grid-cols-2 3xl:grid-cols-1 4xl:grid-cols-2">
               {deck.commanders.map((cmd) => (
                 <div
                   key={cmd.id}
@@ -696,10 +696,7 @@ export function DeckWorkspace({
             })}
           </div>
         </section>
-      </div>
 
-      {/* Analytics Row: Color Pip vs Sources, Role Checklists */}
-      <div className="grid gap-4 lg:grid-cols-2">
         {/* 1. Color Pip Demand vs Mana Production Sources */}
         <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
           <div className="mb-3 flex items-center justify-between">
@@ -844,7 +841,7 @@ export function DeckWorkspace({
             Your mainboard is empty. Browse the catalog or import a decklist to start building!
           </div>
         ) : (
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 3xl:grid-cols-4 4xl:grid-cols-5">
             {groupedMainboard.map((group) => (
               <div
                 key={group.label}
@@ -1005,7 +1002,7 @@ export function DeckWorkspace({
                 while trimming your deck down to 100.
               </p>
             ) : (
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3 3xl:grid-cols-4 4xl:grid-cols-5">
                 {sideboardEntries.map((entry) => (
                   <div
                     key={entry.card.id}

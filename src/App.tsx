@@ -1385,8 +1385,8 @@ export function App() {
 
       {/* IndexedDB Sync Progress / Error Banner */}
       {!isReady && (
-        <div className="border-b border-slate-800/80 bg-slate-900/80 px-4 py-2">
-          <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-3 text-xs">
+        <div className="border-b border-slate-800/80 bg-slate-900/80 px-4 py-2 2xl:px-6">
+          <div className="mx-auto flex max-w-[2400px] flex-wrap items-center gap-3 text-xs">
             {syncStatus.stage === 'error' ? (
               <>
                 <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
@@ -1445,7 +1445,7 @@ export function App() {
           }}
         />
       ) : activeTab === 'search' ? (
-        <div className="mx-auto flex max-w-[1600px] items-start gap-5 px-4 pb-4 pt-0">
+        <div className="mx-auto flex max-w-[2400px] items-start gap-5 px-4 pb-4 pt-0 2xl:px-6">
           <FilterSidebar
             filter={filter}
             commanders={deck.commanders}

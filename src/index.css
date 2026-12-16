@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+@theme {
+  --breakpoint-3xl: 120rem;
+  --breakpoint-4xl: 150rem;
+}
+
 @custom-variant short (@media (max-height: 720px));
 @custom-variant compact-h (@media (max-height: 500px));
 @custom-variant tall (@media (min-height: 920px));

@@ -131,7 +131,7 @@ export function QuickStartBanner({
   return (
     <section
       aria-label="Ripple99 Quick Start"
-      className="mx-auto max-w-[1600px] px-4 pt-3"
+      className="mx-auto max-w-[2400px] px-4 pt-3 2xl:px-6"
     >
       <div className="relative flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-amber-500/25 bg-gradient-to-r from-slate-900/95 via-slate-900/90 to-violet-950/35 px-3.5 py-2.5 pr-10 shadow-sm">
         <div className="flex flex-wrap items-center gap-2.5 text-xs">

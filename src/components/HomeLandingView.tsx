@@ -525,16 +525,16 @@ export function HomeLandingView({
   return (
     <main
       aria-label="Ripple99 Home"
-      className="relative mx-auto flex max-w-6xl flex-col gap-8 px-4 py-8 sm:py-12"
+      className="relative mx-auto flex max-w-[2400px] flex-col gap-8 px-4 py-8 sm:py-12 2xl:px-6"
     >
       {/* Subtle Ambient Backdrop Glow */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 -z-10 mx-auto h-72 max-w-3xl rounded-full bg-gradient-to-r from-violet-600/12 via-amber-500/10 to-cyan-500/12 blur-3xl"
+        className="pointer-events-none absolute inset-x-0 top-0 -z-10 mx-auto h-72 max-w-5xl rounded-full bg-gradient-to-r from-violet-600/12 via-amber-500/10 to-cyan-500/12 blur-3xl"
       />
 
       {/* Hero Spotlight Search */}
-      <section className="mx-auto flex w-full max-w-2xl flex-col items-center text-center">
+      <section className="mx-auto flex w-full max-w-2xl flex-col items-center text-center xl:max-w-3xl">
         <h2 className="text-2xl font-bold tracking-tight text-slate-100 sm:text-4xl">
           Search Any Card. See Its Top Synergies.
         </h2>
