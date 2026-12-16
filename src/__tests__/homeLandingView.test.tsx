@@ -5,6 +5,12 @@ import { FeaturedDeckModal, groupSnapshotEntries } from '../components/FeaturedD
 import { HeaderBar } from '../components/HeaderBar.js';
 import { HomeLandingView } from '../components/HomeLandingView.js';
 import {
+  computeParallaxTarget,
+  HOME_PARALLAX_BASE_SCALE,
+  HOME_PARALLAX_MAX_TRAVEL_RATIO,
+  stepDampedValue,
+} from '../components/HomeParallaxBackdrop.js';
+import {
   formatRelativeUpdatedAt,
   selectLastEditedDeck,
 } from '../components/ResumeDeckCard.js';
@@ -290,9 +296,63 @@ describe('Overhauled Home Tab & Deck Discovery', () => {
     );
 
     expect(headerHtml).not.toContain('Search name, type');
+    expect(headerHtml).toContain('bg-slate-950');
     expect(shouldRenderLegalFooter('home')).toBe(true);
     expect(shouldRenderLegalFooter('search')).toBe(true);
     expect(shouldRenderLegalFooter('deck')).toBe(true);
     expect(shouldRenderLegalFooter('collections')).toBe(true);
+  });
+
+  it('renders the Path to Exile Home parallax backdrop behind opaque menu and card surfaces', () => {
+    const emptyDraft = makeEmptyDraft();
+    const html = renderToStaticMarkup(
+      <HomeLandingView
+        deck={emptyDraft}
+        savedDecks={[]}
+        syncReady={true}
+        initialFeaturedDecks={[makeFeaturedDeck(1)]}
+        initialResolvedCards={{ [meren.id]: meren }}
+        resolveCards={vi.fn(async () => ({ byId: {}, byName: {} }))}
+        onStartNewDeck={vi.fn()}
+        onOpenImportModal={vi.fn()}
+        onBrowseCatalog={vi.fn()}
+        onResumeDeck={vi.fn()}
+        onOpenAllDecks={vi.fn()}
+        onImportFeaturedDeck={vi.fn()}
+        onInspectCard={vi.fn()}
+      />,
+    );
+
+    expect(html).toContain('data-testid="home-parallax-backdrop"');
+    expect(html).toContain('data-testid="home-parallax-art-layer"');
+    // Featured deck cards must remain solid opaque surfaces so the background does not bleed through
+    expect(html).not.toContain('bg-slate-900/75');
+    expect(html).not.toContain('bg-slate-900/85');
+  });
+
+  it('computes slow bounded parallax offsets and silky damped lag convergence', () => {
+    const atTop = computeParallaxTarget(0, 1000);
+    expect(atTop.offsetPx).toBe(0);
+    expect(atTop.scale).toBeCloseTo(HOME_PARALLAX_BASE_SCALE, 5);
+
+    const mid = computeParallaxTarget(600, 1000);
+    // Moves far slower than foreground scroll (600px)
+    expect(mid.offsetPx).toBeGreaterThan(50);
+    expect(mid.offsetPx).toBeLessThan(120);
+    expect(mid.scale).toBeGreaterThan(HOME_PARALLAX_BASE_SCALE);
+
+    // Never exceeds the safe overshoot travel bound even on extremely deep scroll
+    const extreme = computeParallaxTarget(50_000, 1000);
+    expect(extreme.offsetPx).toBeLessThanOrEqual(1000 * HOME_PARALLAX_MAX_TRAVEL_RATIO);
+    expect(extreme.offsetPx).toBeGreaterThan(1000 * HOME_PARALLAX_MAX_TRAVEL_RATIO * 0.98);
+
+    // Damped stepping lags behind target on a single frame and converges smoothly over time
+    const oneFrame = stepDampedValue(0, 100, 1 / 60);
+    expect(oneFrame).toBeGreaterThan(2);
+    expect(oneFrame).toBeLessThan(15);
+
+    // Frame-rate independence: two 120Hz steps match one 60Hz step
+    const twoFastFrames = stepDampedValue(stepDampedValue(0, 100, 1 / 120), 100, 1 / 120);
+    expect(twoFastFrames).toBeCloseTo(oneFrame, 6);
   });
 });

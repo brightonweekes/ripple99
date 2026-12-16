@@ -136,7 +136,7 @@ export function ResumeDeckCard({
       data-testid="resume-deck-section"
       className="mx-auto w-full max-w-4xl"
     >
-      <div className="relative overflow-hidden rounded-2xl border border-slate-800/90 bg-slate-900/85 shadow-xl shadow-slate-950/50 transition hover:border-amber-500/40">
+      <div className="relative overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 shadow-xl shadow-black/55 transition hover:border-amber-500/40">
         {/* Subtle commander art backdrop */}
         {artCropUrl && (
           <div
@@ -208,7 +208,7 @@ export function ResumeDeckCard({
               <button
                 type="button"
                 onClick={onOpenAllDecks}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/90 bg-slate-950/70 px-3.5 py-2 text-xs font-semibold text-slate-300 transition hover:border-slate-600 hover:text-white"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/90 bg-slate-950 px-3.5 py-2 text-xs font-semibold text-slate-300 transition hover:border-slate-600 hover:text-white"
               >
                 <FolderOpen className="h-3.5 w-3.5 text-slate-400" />
                 <span>All Decks ({totalSavedDecks})</span>

@@ -121,7 +121,9 @@ export function HeaderBar({
   return (
     <header
       ref={headerRef}
-      className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/92 backdrop-blur"
+      className={`sticky top-0 z-30 border-b border-slate-800/90 ${
+        isHomeView ? 'bg-slate-950' : 'bg-slate-950/92 backdrop-blur'
+      }`}
     >
       <div className="mx-auto grid max-w-[2400px] grid-cols-[auto_1fr] items-center px-3 sm:px-4 md:grid-cols-[auto_auto_1fr] md:gap-x-3 xl:grid-cols-[auto_auto_minmax(0,1fr)_auto] 2xl:px-6">
         {/* Zone A: Brand (locked left across all tabs) */}

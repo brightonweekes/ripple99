@@ -1453,7 +1453,7 @@ export function App() {
 
       {/* IndexedDB Sync Progress / Error Banner */}
       {!isReady && (
-        <div className="border-b border-slate-800/80 bg-slate-900/80 px-4 py-2 2xl:px-6">
+        <div className="relative z-20 border-b border-slate-800/80 bg-slate-900 px-4 py-2 2xl:px-6">
           <div className="mx-auto flex max-w-[2400px] flex-wrap items-center gap-3 text-xs">
             {syncStatus.stage === 'error' ? (
               <>

@@ -75,7 +75,7 @@ export function FeaturedDeckCard({ deck, commanders, onSelect }: FeaturedDeckCar
       type="button"
       onClick={() => onSelect(deck)}
       data-testid={`featured-deck-card-${deck.id}`}
-      className="group flex flex-col overflow-hidden rounded-2xl border border-slate-800/90 bg-slate-900/75 text-left transition-[transform,background-color,border-color,box-shadow] duration-200 hover:-translate-y-0.5 hover:border-slate-700 hover:bg-slate-900 hover:shadow-2xl hover:shadow-slate-950/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70"
+      className="group flex flex-col overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 text-left shadow-lg shadow-black/45 transition-[transform,background-color,border-color,box-shadow] duration-200 hover:-translate-y-0.5 hover:border-slate-600/90 hover:bg-slate-900 hover:shadow-2xl hover:shadow-black/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70"
     >
       {/* Commander Art-Crop Header */}
       <div className="relative h-40 w-full overflow-hidden">
@@ -143,7 +143,7 @@ export function FeaturedDeckCard({ deck, commanders, onSelect }: FeaturedDeckCar
             {visibleThemes.map((themeId) => (
               <span
                 key={themeId}
-                className="rounded-lg border border-slate-800 bg-slate-950/75 px-2 py-0.5 text-[11px] font-medium text-slate-300"
+                className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-0.5 text-[11px] font-medium text-slate-300"
               >
                 {formatRippleThemeLabel(themeId)}
               </span>

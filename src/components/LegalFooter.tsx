@@ -16,7 +16,7 @@ export function LegalFooter({ defaultPolicyOpen = false }: LegalFooterProps) {
 
   return (
     <>
-      <footer className="mt-10 border-t border-slate-800/80 bg-slate-950/90 px-4 py-6 text-xs text-slate-400 2xl:px-6">
+      <footer className="relative z-10 mt-10 border-t border-slate-800/80 bg-slate-950 px-4 py-6 text-xs text-slate-400 2xl:px-6">
         <div className="mx-auto flex max-w-[2400px] flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2 text-slate-300">
@@ -62,9 +62,8 @@ export function LegalFooter({ defaultPolicyOpen = false }: LegalFooterProps) {
             <button
               type="button"
               onClick={() => setPolicyOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 transition hover:border-amber-400/50 hover:text-amber-200"
+              className="inline-flex items-center rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 transition hover:border-amber-400/50 hover:text-amber-200"
             >
-              <ShieldCheck className="h-3.5 w-3.5 text-amber-400" />
               Privacy &amp; Terms
             </button>
           </div>
