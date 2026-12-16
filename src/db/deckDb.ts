@@ -1,3 +1,4 @@
+import { sanitizeRoleTargetOverrides } from '../deck/deckAnalytics.js';
 import type { CompactCard } from '../types/card.js';
 import type { DeckCardEntry, DeckDraft } from '../types/deck.js';
 import { cardDb, type MtgCardDatabase, type SavedDeckRecord } from './cardDb.js';
@@ -118,6 +119,7 @@ export function deckDraftToSavedRecord(
   const description = deck.description !== undefined ? deck.description : existing?.description;
   const lockSearchToCommanderIdentity =
     deck.lockSearchToCommanderIdentity ?? existing?.lockSearchToCommanderIdentity ?? true;
+  const roleTargets = sanitizeRoleTargetOverrides(deck.roleTargets);
   const visibility = deck.visibility ?? existing?.visibility;
   const sharedWithUids = deck.sharedWithUids ?? existing?.sharedWithUids;
   const synergyThemes = deck.synergyThemes ?? existing?.synergyThemes;
@@ -137,6 +139,7 @@ export function deckDraftToSavedRecord(
     mainboard,
     sideboard,
     lockSearchToCommanderIdentity,
+    ...(roleTargets !== undefined ? { roleTargets: { ...roleTargets } } : {}),
     ...(visibility !== undefined ? { visibility } : {}),
     ...(sharedWithUids !== undefined ? { sharedWithUids: [...sharedWithUids] } : {}),
     ...(synergyThemes !== undefined ? { synergyThemes: [...synergyThemes] } : {}),
@@ -219,6 +222,8 @@ export function hydrateSavedRecordToDraft(
     }
   }
 
+  const roleTargets = sanitizeRoleTargetOverrides(record.roleTargets);
+
   return {
     id: record.id,
     name: record.name,
@@ -228,6 +233,7 @@ export function hydrateSavedRecordToDraft(
     sideboard,
     lockSearchToCommanderIdentity:
       lockSearchToCommanderIdentity ?? record.lockSearchToCommanderIdentity ?? true,
+    ...(roleTargets !== undefined ? { roleTargets: { ...roleTargets } } : {}),
     ...(record.visibility !== undefined ? { visibility: record.visibility } : {}),
     ...(record.sharedWithUids !== undefined
       ? { sharedWithUids: [...record.sharedWithUids] }
@@ -341,6 +347,7 @@ export async function duplicateSavedDeckRecord(
   if (!source) return null;
 
   const now = new Date().toISOString();
+  const sanitizedRoleTargets = sanitizeRoleTargetOverrides(source.roleTargets);
   const copy: SavedDeckRecord = {
     ...source,
     id: generateDeckId(),
@@ -348,6 +355,9 @@ export async function duplicateSavedDeckRecord(
     commanderIds: [...source.commanderIds],
     mainboard: { ...source.mainboard },
     sideboard: { ...source.sideboard },
+    ...(sanitizedRoleTargets !== undefined
+      ? { roleTargets: { ...sanitizedRoleTargets } }
+      : {}),
     ...(source.sharedWithUids ? { sharedWithUids: [...source.sharedWithUids] } : {}),
     ...(source.synergyThemes ? { synergyThemes: [...source.synergyThemes] } : {}),
     revision: 0,
@@ -356,6 +366,9 @@ export async function duplicateSavedDeckRecord(
     createdAt: now,
     updatedAt: now,
   };
+  if (sanitizedRoleTargets === undefined) {
+    delete copy.roleTargets;
+  }
   delete copy.cloudUpdatedAt;
   await db.decks.put(copy);
   return copy;

@@ -13,7 +13,9 @@ import {
   Lock,
   Minus,
   Plus,
+  RotateCcw,
   Share2,
+  SlidersHorizontal,
   Trash2,
   Unlock,
   Upload,
@@ -26,7 +28,9 @@ import { MAX_DECK_DESC_LEN } from '../cloud/validation.js';
 import { ROLE_BY_ID } from '../config/searchConfig.js';
 import {
   isPrimaryLandCard,
-  ROLE_TARGETS,
+  MAX_ROLE_TARGET,
+  MIN_ROLE_TARGET,
+  resolveDeckRoleTargets,
   type DeckAnalyticsReport,
   type ManaPoolColor,
 } from '../deck/deckAnalytics.js';
@@ -34,7 +38,12 @@ import { canAddCardToDeck, canHaveSecondCommander } from '../search/commanderRul
 import { isBasicLandCard } from '../search/budgetSwapEngine.js';
 import type { CompactCard, FunctionalRole, ManaColor } from '../types/card.js';
 import type { DeckVisibility } from '../types/cloud.js';
-import type { DeckCardEntry, DeckDraft, DeckGroupMode } from '../types/deck.js';
+import type {
+  DeckCardEntry,
+  DeckDraft,
+  DeckGroupMode,
+  RoleTargetKey,
+} from '../types/deck.js';
 import { ColorIdentityBadges, ManaCostDisplay, ManaSymbolBadge } from './ManaSymbol.js';
 
 const VISIBILITY_OPTIONS: ReadonlyArray<{
@@ -77,6 +86,8 @@ interface DeckWorkspaceProps {
   onDeleteSideboard: (cardId: string) => void;
   onMoveIllegalToSideboard: () => void;
   onQuickFilterRole: (role: FunctionalRole | 'lands') => void;
+  onSetRoleTarget?: (role: RoleTargetKey, value: number) => void;
+  onResetRoleTargets?: () => void;
   onOpenDeckManager: (tab: 'decks' | 'import-export' | 'share') => void;
   onOpenBudgetSwaps?: (targetCardId?: string | null) => void;
   onChooseCommander: () => void;
@@ -191,6 +202,8 @@ export function DeckWorkspace({
   onDeleteSideboard,
   onMoveIllegalToSideboard,
   onQuickFilterRole,
+  onSetRoleTarget,
+  onResetRoleTargets,
   onOpenDeckManager,
   onOpenBudgetSwaps,
   onChooseCommander,
@@ -203,6 +216,25 @@ export function DeckWorkspace({
   );
   const [visibilityMenuOpen, setVisibilityMenuOpen] = useState(false);
   const visibilityMenuRef = useRef<HTMLDivElement | null>(null);
+  const [editingRoleTargets, setEditingRoleTargets] = useState(false);
+  const [roleTargetInputDrafts, setRoleTargetInputDrafts] = useState<
+    Partial<Record<RoleTargetKey, string>>
+  >({});
+
+  useEffect(() => {
+    setEditingRoleTargets(false);
+    setRoleTargetInputDrafts({});
+  }, [deck.id]);
+
+  const resolvedRoleTargets = useMemo(
+    () => resolveDeckRoleTargets(deck.roleTargets),
+    [deck.roleTargets],
+  );
+  const hasCustomTargets = useMemo(
+    () => resolvedRoleTargets.some((t) => t.isCustom),
+    [resolvedRoleTargets],
+  );
+  const canEditRoleTargets = Boolean(onSetRoleTarget);
 
   useEffect(() => {
     if (!visibilityMenuOpen) return;
@@ -749,27 +781,188 @@ export function DeckWorkspace({
           </div>
         </section>
 
-        {/* 2. Role Benchmarks (click to search catalog for missing roles) */}
+        {/* 2. Role Benchmarks (click to search catalog for missing roles, or edit per-deck targets) */}
         <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
-          <div className="mb-3 flex items-center justify-between">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-200">
               Commander Role Targets
             </h2>
-            <span className="text-[11px] text-slate-400">Click any role to find cards</span>
+
+            {editingRoleTargets ? (
+              <div className="flex items-center gap-1.5">
+                {onResetRoleTargets && hasCustomTargets && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onResetRoleTargets();
+                      setRoleTargetInputDrafts({});
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-slate-500 hover:text-slate-100"
+                    title="Reset all role targets to Commander defaults"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Reset
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingRoleTargets(false);
+                    setRoleTargetInputDrafts({});
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-200 ring-1 ring-amber-400/40 transition hover:bg-amber-500/30"
+                >
+                  <Check className="h-3 w-3" />
+                  Done
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <span className="hidden text-[11px] text-slate-400 sm:inline">
+                  Click any role to find cards
+                </span>
+                {canEditRoleTargets && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRoleTargetInputDrafts({});
+                      setEditingRoleTargets(true);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-950/80 px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-amber-400/50 hover:text-amber-200"
+                    aria-label="Edit Commander Role Targets"
+                    title="Customize role targets for this deck"
+                  >
+                    <SlidersHorizontal className="h-3 w-3" />
+                    Edit
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-2">
-            {ROLE_TARGETS.map((target) => {
+            {resolvedRoleTargets.map((target) => {
               const count = analytics.roleCounts[target.role];
-              const pct = Math.min(100, Math.round((count / target.recommended) * 100));
-              const healthy = count >= target.targetMin;
+
+              if (editingRoleTargets && onSetRoleTarget) {
+                const draftText = roleTargetInputDrafts[target.role];
+                const inputValue = draftText !== undefined ? draftText : String(target.recommended);
+
+                const commitRoleValue = (nextVal: number) => {
+                  onSetRoleTarget(target.role, nextVal);
+                  setRoleTargetInputDrafts((prev) => {
+                    if (!(target.role in prev)) return prev;
+                    const next = { ...prev };
+                    delete next[target.role];
+                    return next;
+                  });
+                };
+
+                return (
+                  <div
+                    key={target.role}
+                    className="rounded-xl border border-slate-800 bg-slate-950/75 p-2"
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[11px]">
+                      <span className="truncate font-medium text-slate-200">{target.label}</span>
+                      {target.isCustom ? (
+                        <button
+                          type="button"
+                          onClick={() => commitRoleValue(target.defaultRecommended)}
+                          className="shrink-0 font-mono text-[10px] text-amber-300/80 underline decoration-dotted hover:text-amber-200"
+                          title={`Reset ${target.label} target to default (${target.defaultRecommended})`}
+                        >
+                          Default {target.defaultRecommended}
+                        </button>
+                      ) : (
+                        <span className="shrink-0 font-mono text-[10px] text-slate-500">
+                          {count} now
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="mt-1.5 flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => commitRoleValue(target.recommended - 1)}
+                        disabled={target.recommended <= MIN_ROLE_TARGET}
+                        aria-label={`Decrease ${target.label} target`}
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-slate-700 bg-slate-900 text-slate-200 transition hover:border-slate-500 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-35"
+                      >
+                        <Minus className="h-3 w-3" />
+                      </button>
+
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min={MIN_ROLE_TARGET}
+                        max={MAX_ROLE_TARGET}
+                        value={inputValue}
+                        aria-label={`${target.label} target`}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setRoleTargetInputDrafts((prev) => ({ ...prev, [target.role]: raw }));
+                          if (raw.trim() === '') return;
+                          const parsed = Number.parseInt(raw, 10);
+                          if (!Number.isNaN(parsed)) {
+                            onSetRoleTarget(target.role, parsed);
+                          }
+                        }}
+                        onBlur={() => {
+                          const raw = roleTargetInputDrafts[target.role];
+                          if (raw !== undefined) {
+                            const parsed = Number.parseInt(raw, 10);
+                            if (!Number.isNaN(parsed)) {
+                              onSetRoleTarget(target.role, parsed);
+                            }
+                            setRoleTargetInputDrafts((prev) => {
+                              const next = { ...prev };
+                              delete next[target.role];
+                              return next;
+                            });
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            (e.currentTarget as HTMLInputElement).blur();
+                          }
+                        }}
+                        className="h-6 min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-950 px-1.5 text-center font-mono text-xs font-bold text-slate-100 outline-none focus:border-amber-400"
+                      />
+
+                      <button
+                        type="button"
+                        onClick={() => commitRoleValue(target.recommended + 1)}
+                        disabled={target.recommended >= MAX_ROLE_TARGET}
+                        aria-label={`Increase ${target.label} target`}
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-slate-700 bg-slate-900 text-slate-200 transition hover:border-slate-500 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-35"
+                      >
+                        <Plus className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              }
+
+              const isDisabledTarget = target.recommended === 0;
+              const pct = isDisabledTarget
+                ? count > 0
+                  ? 100
+                  : 0
+                : Math.min(100, Math.round((count / target.recommended) * 100));
+              const healthy = isDisabledTarget || count >= target.targetMin;
+              const countLabel =
+                isDisabledTarget && count === 0 ? 'Off' : `${count}/${target.recommended}`;
+
               return (
                 <button
                   key={target.role}
                   type="button"
                   onClick={() => onQuickFilterRole(target.role)}
                   className="group rounded-xl border border-slate-800 bg-slate-950/75 p-2 text-left transition hover:border-amber-400/50"
-                  title={`Click to search Catalog for ${target.label}`}
+                  title={`Click to search Catalog for ${target.label}${
+                    target.isCustom ? ` (custom target: ${target.recommended})` : ''
+                  }`}
                 >
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="font-medium text-slate-200 group-hover:text-amber-200">
@@ -777,10 +970,14 @@ export function DeckWorkspace({
                     </span>
                     <span
                       className={`font-mono font-bold ${
-                        healthy ? 'text-emerald-300' : 'text-amber-300'
+                        isDisabledTarget && count === 0
+                          ? 'text-slate-400'
+                          : healthy
+                            ? 'text-emerald-300'
+                            : 'text-amber-300'
                       }`}
                     >
-                      {count}/{target.recommended}
+                      {countLabel}
                     </span>
                   </div>
                   <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">

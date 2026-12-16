@@ -1,9 +1,11 @@
-import type { CompactCard, ManaColor } from './card.js';
+import type { CompactCard, FunctionalRole, ManaColor } from './card.js';
 import type { DeckVisibility, SyncStatus } from './cloud.js';
 
 export type ViewMode = 'standard' | 'compact' | 'detailed';
 export type WorkspaceTab = 'home' | 'search' | 'deck' | 'collections';
 export type DeckGroupMode = 'role' | 'type' | 'cmc' | 'color';
+export type RoleTargetKey = FunctionalRole | 'lands';
+export type DeckRoleTargetOverrides = Partial<Record<RoleTargetKey, number>>;
 
 export interface DeckCardEntry {
   card: CompactCard;
@@ -18,6 +20,7 @@ export interface DeckDraft {
   mainboard: Record<string, DeckCardEntry>;
   sideboard: Record<string, DeckCardEntry>;
   lockSearchToCommanderIdentity: boolean;
+  roleTargets?: DeckRoleTargetOverrides;
   visibility?: DeckVisibility;
   sharedWithUids?: string[];
   ownerUid?: string | null;

@@ -4,17 +4,31 @@ import {
   isCardWithinColorIdentity,
 } from '../search/commanderRules.js';
 import type { CompactCard, FunctionalRole, ManaColor } from '../types/card.js';
-import type { DeckDraft } from '../types/deck.js';
+import type {
+  DeckDraft,
+  DeckRoleTargetOverrides,
+  RoleTargetKey,
+} from '../types/deck.js';
 
 export type ManaPoolColor = ManaColor | 'C';
 
-export const ROLE_TARGETS: ReadonlyArray<{
-  role: FunctionalRole | 'lands';
+export const MIN_ROLE_TARGET = 0;
+export const MAX_ROLE_TARGET = 99;
+
+export interface RoleTargetSpec {
+  role: RoleTargetKey;
   label: string;
   targetMin: number;
   targetMax: number;
   recommended: number;
-}> = [
+}
+
+export interface ResolvedRoleTarget extends RoleTargetSpec {
+  defaultRecommended: number;
+  isCustom: boolean;
+}
+
+export const ROLE_TARGETS: ReadonlyArray<RoleTargetSpec> = [
   { role: 'lands', label: 'Lands', targetMin: 34, targetMax: 38, recommended: 36 },
   { role: 'ramp', label: 'Ramp', targetMin: 8, targetMax: 12, recommended: 10 },
   { role: 'draw', label: 'Card Draw', targetMin: 8, targetMax: 12, recommended: 10 },
@@ -24,6 +38,97 @@ export const ROLE_TARGETS: ReadonlyArray<{
   { role: 'recursion', label: 'Recursion', targetMin: 2, targetMax: 5, recommended: 3 },
   { role: 'protection', label: 'Protection', targetMin: 2, targetMax: 5, recommended: 3 },
 ] as const;
+
+export const ROLE_TARGET_KEYS: readonly RoleTargetKey[] = ROLE_TARGETS.map((t) => t.role);
+
+/**
+ * Clamps a numeric role target to the valid integer range (`0..99`).
+ */
+export function clampRoleTargetValue(value: number): number {
+  if (!Number.isFinite(value)) return MIN_ROLE_TARGET;
+  return Math.min(MAX_ROLE_TARGET, Math.max(MIN_ROLE_TARGET, Math.round(value)));
+}
+
+/**
+ * Normalizes a sparse per-deck role-target override map, keeping only valid known role keys
+ * whose clamped integer value (`0..99`) differs from the built-in Commander default.
+ * Returns `undefined` when no custom overrides remain.
+ */
+export function sanitizeRoleTargetOverrides(raw: unknown): DeckRoleTargetOverrides | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return undefined;
+  }
+  const source = raw as Record<string, unknown>;
+  const out: DeckRoleTargetOverrides = {};
+  let hasAny = false;
+
+  for (const def of ROLE_TARGETS) {
+    const val = source[def.role];
+    if (typeof val !== 'number' || !Number.isFinite(val)) continue;
+    const clamped = clampRoleTargetValue(val);
+    if (clamped === def.recommended) continue;
+    out[def.role] = clamped;
+    hasAny = true;
+  }
+
+  return hasAny ? out : undefined;
+}
+
+/**
+ * Updates a single role target in a sparse override map, pruning the key when it matches
+ * the default and returning `undefined` once all roles are back at defaults.
+ */
+export function setRoleTargetOverride(
+  current: DeckRoleTargetOverrides | undefined,
+  role: RoleTargetKey,
+  nextValue: number,
+): DeckRoleTargetOverrides | undefined {
+  const clamped = clampRoleTargetValue(nextValue);
+  return sanitizeRoleTargetOverrides({
+    ...(current ?? {}),
+    [role]: clamped,
+  });
+}
+
+/**
+ * Returns true if the override map contains at least one non-default role target.
+ */
+export function hasCustomRoleTargets(overrides?: DeckRoleTargetOverrides): boolean {
+  return sanitizeRoleTargetOverrides(overrides) !== undefined;
+}
+
+/**
+ * Resolves effective per-deck role targets by merging built-in Commander defaults with
+ * optional sparse deck overrides. Untouched roles preserve their exact default min/max range;
+ * overridden roles use the user's single target as both `recommended` and `targetMin`.
+ */
+export function resolveDeckRoleTargets(
+  overrides?: DeckRoleTargetOverrides,
+): ResolvedRoleTarget[] {
+  const sanitized = sanitizeRoleTargetOverrides(overrides);
+
+  return ROLE_TARGETS.map((def) => {
+    const custom = sanitized?.[def.role];
+    if (custom === undefined) {
+      return {
+        ...def,
+        defaultRecommended: def.recommended,
+        isCustom: false,
+      };
+    }
+
+    const upperBuffer = Math.max(0, def.targetMax - def.recommended);
+    return {
+      role: def.role,
+      label: def.label,
+      targetMin: custom,
+      targetMax: custom === 0 ? 0 : Math.min(MAX_ROLE_TARGET, custom + upperBuffer),
+      recommended: custom,
+      defaultRecommended: def.recommended,
+      isCustom: true,
+    };
+  });
+}
 
 export interface CmcBucket {
   label: '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7+';

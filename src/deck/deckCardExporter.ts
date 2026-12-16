@@ -3,7 +3,11 @@ import { THEME_BY_ID } from '../config/searchConfig.js';
 import { getCombinedColorIdentity } from '../search/commanderRules.js';
 import type { FunctionalRole, ManaColor } from '../types/card.js';
 import type { DeckDraft } from '../types/deck.js';
-import { ROLE_TARGETS, type CmcBucket, type DeckAnalyticsReport } from './deckAnalytics.js';
+import {
+  resolveDeckRoleTargets,
+  type CmcBucket,
+  type DeckAnalyticsReport,
+} from './deckAnalytics.js';
 import {
   encodeQrMatrix,
   type QrErrorCorrectionLevel,
@@ -48,8 +52,6 @@ const GAUGE_ROLES: ReadonlyArray<{
   { role: 'removal', shortLabel: 'Removal' },
   { role: 'wipe', shortLabel: 'Wipes' },
 ];
-
-const ROLE_TARGET_BY_ID = new Map(ROLE_TARGETS.map((target) => [target.role, target]));
 
 const FALLBACK_MANA_PALETTE: Readonly<Record<string, { bg: string; fg: string; ring: string }>> = {
   W: { bg: '#f8f6d8', fg: '#1e293b', ring: '#eab308' },
@@ -341,16 +343,25 @@ function buildDeckSnapshotSummaryWithQr(
       ? Math.max(0, Math.round(totalDeckPriceUsd * 100) / 100)
       : calculateDeckPriceUsd(deck);
 
+  const resolvedTargetById = new Map(
+    resolveDeckRoleTargets(deck.roleTargets).map((target) => [target.role, target]),
+  );
+
   const roleGauges: DeckSnapshotRoleGauge[] = GAUGE_ROLES.map(({ role, shortLabel }) => {
-    const target = ROLE_TARGET_BY_ID.get(role) ?? {
+    const target = resolvedTargetById.get(role) ?? {
       role,
       label: shortLabel,
       targetMin: 0,
       targetMax: 0,
-      recommended: 1,
+      recommended: 0,
     };
     const count = analytics.roleCounts[role] ?? 0;
-    const pct = Math.min(100, Math.round((count / Math.max(1, target.recommended)) * 100));
+    const pct =
+      target.recommended === 0
+        ? count > 0
+          ? 100
+          : 0
+        : Math.min(100, Math.round((count / target.recommended) * 100));
     const status: DeckSnapshotRoleGauge['status'] =
       count < target.targetMin ? 'deficit' : count > target.targetMax ? 'surplus' : 'healthy';
 
@@ -908,15 +919,21 @@ export async function renderDeckSnapshotCanvas(
     ctx.textBaseline = 'top';
     ctx.fillText(gauge.label, barTrackX, rowY);
 
-    ctx.fillStyle =
-      gauge.status === 'healthy'
+    const isOff = gauge.recommended === 0 && gauge.count === 0;
+    ctx.fillStyle = isOff
+      ? '#94a3b8'
+      : gauge.status === 'healthy'
         ? '#6ee7b7'
         : gauge.status === 'surplus'
           ? '#7dd3fc'
           : '#fcd34d';
     ctx.font = '700 13px monospace';
     ctx.textAlign = 'right';
-    ctx.fillText(`${gauge.count} / ${gauge.recommended}`, barTrackX + barTrackW, rowY + 1);
+    ctx.fillText(
+      isOff ? 'Off' : `${gauge.count} / ${gauge.recommended}`,
+      barTrackX + barTrackW,
+      rowY + 1,
+    );
 
     drawRoundedRectPath(ctx, barTrackX, rowY + 22, barTrackW, 12, 6);
     ctx.fillStyle = '#020617';

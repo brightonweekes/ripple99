@@ -11,7 +11,10 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ROLE_TARGETS, type DeckAnalyticsReport } from '../deck/deckAnalytics.js';
+import {
+  resolveDeckRoleTargets,
+  type DeckAnalyticsReport,
+} from '../deck/deckAnalytics.js';
 import type { SavedDeckRecord } from '../db/cardDb.js';
 import {
   canAddCardToDeck,
@@ -32,7 +35,6 @@ import { SAMPLE_COMMANDERS } from './QuickStartBanner.js';
 
 const RE_BASIC_LAND_TYPE = /\bbasic\b.*\bland\b/i;
 const CORE_GAP_ROLES: readonly FunctionalRole[] = ['draw', 'ramp', 'removal', 'wipe'];
-const LAND_TARGET_MIN = ROLE_TARGETS.find((t) => t.role === 'lands')?.targetMin ?? 34;
 
 export type BiggestDeckGap =
   | { kind: 'commander'; label: string }
@@ -134,12 +136,15 @@ export function computeBiggestDeckGap(
     return { kind: 'commander', label: 'Pick a Commander in Catalog →' };
   }
 
+  const resolvedTargets = resolveDeckRoleTargets(deck.roleTargets);
+  const targetByRole = new Map(resolvedTargets.map((t) => [t.role, t]));
+
   let topRole: FunctionalRole | null = null;
   let topRoleDeficit = 0;
   let topRoleLabel = '';
 
   for (const role of CORE_GAP_ROLES) {
-    const target = ROLE_TARGETS.find((t) => t.role === role);
+    const target = targetByRole.get(role);
     if (!target) continue;
     const count = analytics.roleCounts[role] ?? 0;
     const deficit = target.targetMin - count;
@@ -159,7 +164,8 @@ export function computeBiggestDeckGap(
     };
   }
 
-  const landDeficit = LAND_TARGET_MIN - (analytics.roleCounts.lands ?? 0);
+  const landTargetMin = targetByRole.get('lands')?.targetMin ?? 34;
+  const landDeficit = landTargetMin - (analytics.roleCounts.lands ?? 0);
   if (landDeficit > 0) {
     return {
       kind: 'role',

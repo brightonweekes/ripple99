@@ -243,6 +243,34 @@ service cloud.firestore {
         && (!('collections' in data) || (data.collections is list && data.collections.size() <= 100));
     }
 
+    function isValidRoleTargetValue(mapData, key) {
+      return !(key in mapData)
+        || (mapData[key] is int && mapData[key] >= 0 && mapData[key] <= 99);
+    }
+
+    function isValidRoleTargets(value) {
+      return value is map
+        && value.keys().size() <= 8
+        && value.keys().hasOnly([
+          'lands',
+          'ramp',
+          'draw',
+          'removal',
+          'wipe',
+          'tutor',
+          'recursion',
+          'protection'
+        ])
+        && isValidRoleTargetValue(value, 'lands')
+        && isValidRoleTargetValue(value, 'ramp')
+        && isValidRoleTargetValue(value, 'draw')
+        && isValidRoleTargetValue(value, 'removal')
+        && isValidRoleTargetValue(value, 'wipe')
+        && isValidRoleTargetValue(value, 'tutor')
+        && isValidRoleTargetValue(value, 'recursion')
+        && isValidRoleTargetValue(value, 'protection');
+    }
+
     // Strict schema & field-size guardrails keep deck documents well under ~35 KB
     function isValidDeckDoc(deckId, data) {
       return data.keys().hasAll([
@@ -273,6 +301,7 @@ service cloud.firestore {
           'synergyThemes',
           'cardCount',
           'lockSearchToCommanderIdentity',
+          'roleTargets',
           'visibility',
           'sharedWithUids',
           'revision',
@@ -322,6 +351,11 @@ service cloud.firestore {
         && (
           !('lockSearchToCommanderIdentity' in data)
           || data.lockSearchToCommanderIdentity is bool
+        )
+        && (
+          !('roleTargets' in data)
+          || data.roleTargets == null
+          || isValidRoleTargets(data.roleTargets)
         )
         && isValidVisibility(data.visibility)
         && data.sharedWithUids is list

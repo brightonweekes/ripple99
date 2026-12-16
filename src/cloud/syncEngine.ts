@@ -29,6 +29,7 @@ import {
   resolveOracleIdFromLookup,
   setSyncMeta,
 } from '../db/deckDb.js';
+import { sanitizeRoleTargetOverrides } from '../deck/deckAnalytics.js';
 import { getCombinedColorIdentity } from '../search/commanderRules.js';
 import type { CompactCard } from '../types/card.js';
 import type {
@@ -176,7 +177,8 @@ export function isUntouchedStarterDeck(record: SavedDeckRecord): boolean {
     record.commanderIds.length === 0 &&
     Object.keys(record.mainboard).length === 0 &&
     Object.keys(record.sideboard).length === 0 &&
-    !record.description
+    !record.description &&
+    sanitizeRoleTargetOverrides(record.roleTargets) === undefined
   );
 }
 
@@ -327,6 +329,7 @@ export function savedDeckToCloudDeck(
   const createdAt = record.createdAt || record.updatedAt || now;
   const updatedAt = record.updatedAt || record.createdAt || now;
   const trimmedDescription = record.description?.trim();
+  const sanitizedRoleTargets = sanitizeRoleTargetOverrides(record.roleTargets);
 
   const payload: CloudDeckRecord = {
     id: record.id,
@@ -341,6 +344,7 @@ export function savedDeckToCloudDeck(
     synergyThemes: rawThemes.slice(0, MAX_SYNERGY_THEMES),
     cardCount: 0,
     lockSearchToCommanderIdentity: record.lockSearchToCommanderIdentity ?? true,
+    ...(sanitizedRoleTargets !== undefined ? { roleTargets: { ...sanitizedRoleTargets } } : {}),
     visibility: record.visibility ?? 'private',
     sharedWithUids: (record.sharedWithUids ?? []).slice(0, MAX_SHARED_WITH_UIDS),
     revision: record.revision ?? 0,
@@ -378,6 +382,8 @@ export function cloudDeckToSavedDeck(
     }
   }
 
+  const sanitizedRoleTargets = sanitizeRoleTargetOverrides(cloud.roleTargets);
+
   return {
     id: cloud.id,
     name: cloud.name,
@@ -386,6 +392,7 @@ export function cloudDeckToSavedDeck(
     mainboard: convertOracleMapToCardIds(cloud.mainboard, oracleLookup),
     sideboard: convertOracleMapToCardIds(cloud.sideboard, oracleLookup),
     lockSearchToCommanderIdentity: cloud.lockSearchToCommanderIdentity ?? true,
+    ...(sanitizedRoleTargets !== undefined ? { roleTargets: { ...sanitizedRoleTargets } } : {}),
     visibility: cloud.visibility ?? 'private',
     sharedWithUids: [...(cloud.sharedWithUids ?? [])],
     synergyThemes: [...(cloud.synergyThemes ?? [])],
@@ -637,6 +644,7 @@ export class CloudSyncEngine {
       fromCloud: (cloud, cardMap) => cloudDeckToSavedDeck(cloud, cardMap),
       makeCopyForKeepBoth: (local, uid, handle) => {
         const now = new Date().toISOString();
+        const sanitizedRoleTargets = sanitizeRoleTargetOverrides(local.roleTargets);
         const copy: SavedDeckRecord = {
           ...local,
           id: generateDeckId(),
@@ -644,6 +652,9 @@ export class CloudSyncEngine {
           commanderIds: [...local.commanderIds],
           mainboard: { ...local.mainboard },
           sideboard: { ...local.sideboard },
+          ...(sanitizedRoleTargets !== undefined
+            ? { roleTargets: { ...sanitizedRoleTargets } }
+            : {}),
           ...(local.sharedWithUids ? { sharedWithUids: [...local.sharedWithUids] } : {}),
           ...(local.synergyThemes ? { synergyThemes: [...local.synergyThemes] } : {}),
           ownerUid: uid,
@@ -654,6 +665,9 @@ export class CloudSyncEngine {
           createdAt: now,
           updatedAt: now,
         };
+        if (sanitizedRoleTargets === undefined) {
+          delete copy.roleTargets;
+        }
         delete copy.cloudUpdatedAt;
         return copy;
       },

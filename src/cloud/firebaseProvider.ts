@@ -45,6 +45,7 @@ import {
   type Transaction,
   type WriteBatch,
 } from 'firebase/firestore';
+import { sanitizeRoleTargetOverrides } from '../deck/deckAnalytics.js';
 import type { ManaColor } from '../types/card.js';
 import type {
   CardListEntry,
@@ -504,6 +505,8 @@ function mapDocToCloudDeck(id: string, data: DocumentData): CloudDeckRecord {
       ? (data.visibility as DeckVisibility)
       : 'private';
 
+  const sanitizedRoleTargets = sanitizeRoleTargetOverrides(data.roleTargets);
+
   const record: CloudDeckRecord = {
     id: typeof data.id === 'string' ? data.id : id,
     ownerUid: typeof data.ownerUid === 'string' ? data.ownerUid : '',
@@ -523,6 +526,7 @@ function mapDocToCloudDeck(id: string, data: DocumentData): CloudDeckRecord {
       typeof data.lockSearchToCommanderIdentity === 'boolean'
         ? data.lockSearchToCommanderIdentity
         : true,
+    ...(sanitizedRoleTargets !== undefined ? { roleTargets: sanitizedRoleTargets } : {}),
     visibility,
     sharedWithUids: sanitizeStringArray(data.sharedWithUids, MAX_SHARED_WITH_UIDS),
     revision:
@@ -1209,6 +1213,7 @@ export class FirebaseCloudProvider implements CloudProvider {
       synergyThemes: sanitizeStringArray(sanitized.synergyThemes, MAX_SYNERGY_THEMES),
       cardCount: Math.min(500, Math.max(0, Math.floor(deck.cardCount ?? 0))),
       lockSearchToCommanderIdentity: Boolean(deck.lockSearchToCommanderIdentity),
+      ...(sanitized.roleTargets !== undefined ? { roleTargets: sanitized.roleTargets } : {}),
       visibility: sanitized.visibility,
       sharedWithUids: sanitizeStringArray(sanitized.sharedWithUids, MAX_SHARED_WITH_UIDS),
       revision: meta.nextRevision,

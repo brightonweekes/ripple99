@@ -1,4 +1,6 @@
+import { sanitizeRoleTargetOverrides } from '../deck/deckAnalytics.js';
 import type { ManaColor } from '../types/card.js';
+import type { DeckRoleTargetOverrides } from '../types/deck.js';
 import {
   DEFAULT_COLLECTION_BUCKET_COUNT,
   MAX_COLLECTION_BUCKET_COUNT,
@@ -167,6 +169,7 @@ export interface SanitizableDeckPayload {
   synergyThemes?: string[];
   cardCount?: number;
   lockSearchToCommanderIdentity?: boolean;
+  roleTargets?: DeckRoleTargetOverrides;
   visibility?: DeckVisibility | string;
   sharedWithUids?: string[];
   revision?: number;
@@ -772,6 +775,13 @@ export function sanitizeDeckPayloadForCloud<T extends SanitizableDeckPayload>(
     sanitized.cardCount = Number.isFinite(payload.cardCount)
       ? Math.min(MAX_DECK_CARD_COUNT, Math.max(0, Math.floor(payload.cardCount)))
       : 0;
+  }
+
+  const sanitizedRoleTargets = sanitizeRoleTargetOverrides(payload.roleTargets);
+  if (sanitizedRoleTargets !== undefined) {
+    sanitized.roleTargets = sanitizedRoleTargets;
+  } else {
+    delete sanitized.roleTargets;
   }
 
   assertWithinCloudByteLimit(sanitized, 'Deck cloud');

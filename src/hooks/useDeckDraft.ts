@@ -15,6 +15,10 @@ import {
   softDeleteSavedDeckRecord,
 } from '../db/deckDb.js';
 import {
+  sanitizeRoleTargetOverrides,
+  setRoleTargetOverride,
+} from '../deck/deckAnalytics.js';
+import {
   canAddCardToDeck,
   canPairCommanders,
   getCombinedColorIdentity,
@@ -22,7 +26,7 @@ import {
 } from '../search/commanderRules.js';
 import type { CompactCard, ManaColor } from '../types/card.js';
 import type { DeckVisibility } from '../types/cloud.js';
-import type { DeckDraft } from '../types/deck.js';
+import type { DeckDraft, RoleTargetKey } from '../types/deck.js';
 import { computeDeckSynergyThemes } from './useCloudSync.js';
 
 const STORAGE_KEY = ACTIVE_DECK_STORAGE_KEY;
@@ -206,6 +210,7 @@ function loadDraftFromStorage(): DeckDraft {
       return createEmptyDraft();
     }
     const now = new Date().toISOString();
+    const roleTargets = sanitizeRoleTargetOverrides(parsed.roleTargets);
     return {
       id: parsed.id && parsed.id !== 'active-draft' ? parsed.id : generateDeckId(),
       name: parsed.name ?? 'Untitled Commander Deck',
@@ -214,6 +219,7 @@ function loadDraftFromStorage(): DeckDraft {
       mainboard: parsed.mainboard ?? {},
       sideboard: parsed.sideboard ?? {},
       lockSearchToCommanderIdentity: parsed.lockSearchToCommanderIdentity ?? true,
+      ...(roleTargets !== undefined ? { roleTargets } : {}),
       ...(parsed.visibility !== undefined ? { visibility: parsed.visibility } : {}),
       ...(parsed.sharedWithUids !== undefined ? { sharedWithUids: parsed.sharedWithUids } : {}),
       ...(parsed.ownerUid !== undefined ? { ownerUid: parsed.ownerUid } : {}),
@@ -256,6 +262,8 @@ export interface UseDeckDraftReturn {
   renameDeck: (name: string) => void;
   setDeckDescription: (description: string) => void;
   setDeckVisibility: (visibility: DeckVisibility) => void;
+  setRoleTarget: (role: RoleTargetKey, value: number) => void;
+  resetRoleTargets: () => void;
   clearDeck: () => void;
   getCardQuantity: (cardId: string) => number;
   isCommander: (cardId: string) => boolean;
@@ -927,6 +935,42 @@ export function useDeckDraft(options: UseDeckDraftOptions = {}): UseDeckDraftRet
     [applyUserEdit],
   );
 
+  const setRoleTarget = useCallback(
+    (role: RoleTargetKey, value: number) => {
+      applyUserEdit((prev) => {
+        const prevTargets = sanitizeRoleTargetOverrides(prev.roleTargets);
+        const nextTargets = setRoleTargetOverride(prevTargets, role, value);
+        const prevVal = prevTargets?.[role];
+        const nextVal = nextTargets?.[role];
+        if (prevVal === nextVal) return prev;
+
+        const nextDraft: DeckDraft = {
+          ...prev,
+          updatedAt: new Date().toISOString(),
+        };
+        if (nextTargets !== undefined) {
+          nextDraft.roleTargets = nextTargets;
+        } else {
+          delete nextDraft.roleTargets;
+        }
+        return nextDraft;
+      });
+    },
+    [applyUserEdit],
+  );
+
+  const resetRoleTargets = useCallback(() => {
+    applyUserEdit((prev) => {
+      if (sanitizeRoleTargetOverrides(prev.roleTargets) === undefined) return prev;
+      const nextDraft: DeckDraft = {
+        ...prev,
+        updatedAt: new Date().toISOString(),
+      };
+      delete nextDraft.roleTargets;
+      return nextDraft;
+    });
+  }, [applyUserEdit]);
+
   const clearDeck = useCallback(() => {
     applyUserEdit(
       (prev) => {
@@ -935,6 +979,7 @@ export function useDeckDraft(options: UseDeckDraftOptions = {}): UseDeckDraftRet
           ...empty,
           description: prev.description ?? '',
           lockSearchToCommanderIdentity: prev.lockSearchToCommanderIdentity,
+          ...(prev.roleTargets !== undefined ? { roleTargets: { ...prev.roleTargets } } : {}),
           ...(prev.visibility !== undefined ? { visibility: prev.visibility } : {}),
           ...(prev.sharedWithUids !== undefined ? { sharedWithUids: prev.sharedWithUids } : {}),
           ...(prev.ownerUid !== undefined ? { ownerUid: prev.ownerUid } : {}),
@@ -1204,6 +1249,8 @@ export function useDeckDraft(options: UseDeckDraftOptions = {}): UseDeckDraftRet
     renameDeck,
     setDeckDescription,
     setDeckVisibility,
+    setRoleTarget,
+    resetRoleTargets,
     clearDeck,
     getCardQuantity,
     isCommander,

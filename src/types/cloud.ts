@@ -1,5 +1,6 @@
 import type { SavedDeckRecord } from '../db/cardDb.js';
 import type { ManaColor } from './card.js';
+import type { DeckRoleTargetOverrides } from './deck.js';
 import type {
   CloudCollectionChunkRecord,
   CloudCollectionRecord,
@@ -51,6 +52,7 @@ export interface CloudDeckRecord {
   synergyThemes: string[];
   cardCount: number;
   lockSearchToCommanderIdentity: boolean;
+  roleTargets?: DeckRoleTargetOverrides;
   visibility: DeckVisibility;
   sharedWithUids: string[];
   revision: number;

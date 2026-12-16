@@ -7,6 +7,7 @@ import {
   type SerializedCompactCard,
 } from '../types/card.js';
 import type { CardListRecord, DeckVisibility, SyncStatus } from '../types/cloud.js';
+import type { DeckRoleTargetOverrides } from '../types/deck.js';
 import {
   buildCollectionChunkStateId,
   buildCollectionItemKey,
@@ -50,6 +51,7 @@ export interface SavedDeckRecord {
   mainboard: Record<string, number>;
   sideboard: Record<string, number>;
   lockSearchToCommanderIdentity?: boolean;
+  roleTargets?: DeckRoleTargetOverrides;
   visibility?: DeckVisibility;
   sharedWithUids?: string[];
   synergyThemes?: string[];

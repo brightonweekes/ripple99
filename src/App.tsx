@@ -182,6 +182,8 @@ export function App() {
     renameDeck,
     setDeckDescription,
     setDeckVisibility,
+    setRoleTarget,
+    resetRoleTargets,
     clearDeck,
     getCardQuantity,
     isCommander,
@@ -1596,6 +1598,8 @@ export function App() {
             moveIllegalCardsToSideboard(analytics.illegalColorCardIds)
           }
           onQuickFilterRole={handleQuickFilterRole}
+          onSetRoleTarget={setRoleTarget}
+          onResetRoleTargets={resetRoleTargets}
           onOpenDeckManager={(t) => setDeckManagerTab(t)}
           onOpenBudgetSwaps={(targetCardId) =>
             setBudgetSwapModalState({ open: true, targetCardId: targetCardId ?? null })
