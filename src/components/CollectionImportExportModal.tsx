@@ -21,6 +21,7 @@ import type { UpsertCollectionItemInput } from '../db/collectionDb.js';
 import type { CompactCard } from '../types/card.js';
 import type { CloudUser, DeckVisibility } from '../types/cloud.js';
 import type { CollectionItemRecord, CollectionRecord } from '../types/collection.js';
+import { SubmenuDialog } from './SubmenuDialog.js';
 
 export type CollectionModalTab = 'import' | 'export' | 'share';
 
@@ -75,18 +76,6 @@ export function CollectionImportExportModal({
       setCopiedKey(null);
     }
   }, [initialTab, open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose, open]);
 
   const exportedContent = useMemo(() => {
     if (!open) return '';
@@ -173,73 +162,91 @@ export function CollectionImportExportModal({
   const isShareable = activeVis === 'link' || activeVis === 'public' || activeVis === 'friends';
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Collection Import, Export & Sharing"
-      onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+    <SubmenuDialog
+      open={open}
+      onClose={onClose}
+      size="md"
+      heightMode="workspace"
+      ariaLabel="Collection Import, Export & Sharing"
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl"
-      >
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-5 py-3.5">
-          <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-950 p-1 text-xs">
-            {(
-              [
-                { id: 'import', label: 'Import CSV / Text', icon: Upload },
-                { id: 'export', label: 'Export', icon: Download },
-                { id: 'share', label: 'Share & Visibility', icon: Link2 },
-              ] as const
-            ).map((t) => {
-              const Icon = t.icon;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setTab(t.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition ${
-                    tab === t.id
-                      ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/40'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  {t.label}
-                </button>
-              );
-            })}
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close collection modal"
-            className="rounded-lg border border-slate-700 bg-slate-950 p-1.5 text-slate-400 hover:text-white"
-          >
-            <X className="h-4 w-4" />
-          </button>
+      {/* Header */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-3 sm:px-6 sm:py-3.5 short:py-2.5">
+        <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-950 p-1 text-xs">
+          {(
+            [
+              { id: 'import', label: 'Import CSV / Text', icon: Upload },
+              { id: 'export', label: 'Export', icon: Download },
+              { id: 'share', label: 'Share & Visibility', icon: Link2 },
+            ] as const
+          ).map((t) => {
+            const Icon = t.icon;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition ${
+                  tab === t.id
+                    ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/40'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {t.label}
+              </button>
+            );
+          })}
         </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close collection modal"
+          className="rounded-lg border border-slate-700 bg-slate-950 p-1.5 text-slate-400 hover:text-white"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
 
-        <div className="flex-1 overflow-y-auto p-5 text-xs">
-          {tab === 'import' && (
-            <div className="space-y-3">
-              {!collection ? (
-                <p className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-amber-200">
-                  Select a specific collection first to import cards into it.
-                </p>
-              ) : (
-                <>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h3 className="font-bold text-slate-100">
-                        Import into &ldquo;{collection.name}&rdquo;
-                      </h3>
-                      <p className="text-[11px] text-slate-400">
-                        Supports ManaBox, Moxfield, Archidekt, Dragon Shield CSVs, or plain-text lists.
-                      </p>
-                    </div>
+      <div
+        className={`min-h-0 flex-1 overscroll-contain p-4 text-xs sm:p-6 ${
+          tab === 'import' || tab === 'export'
+            ? 'flex flex-col overflow-y-auto md:overflow-hidden'
+            : 'overflow-y-auto'
+        }`}
+      >
+        {tab === 'import' && (
+          <div className="flex min-h-0 flex-1 flex-col">
+            {!collection ? (
+              <p className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-4 text-amber-200">
+                Select a specific collection first to import cards into it.
+              </p>
+            ) : (
+              <div className="grid min-h-0 flex-1 gap-5 lg:grid-cols-[1fr_300px]">
+                <div className="flex min-h-0 flex-col gap-2.5">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-100">
+                      Import into &ldquo;{collection.name}&rdquo;
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      Supports ManaBox, Moxfield, Archidekt, Dragon Shield CSVs, or plain-text lists.
+                    </p>
+                  </div>
+
+                  <textarea
+                    value={importText}
+                    onChange={(e) => setImportText(e.target.value)}
+                    rows={10}
+                    placeholder={`Paste CSV or plain text, e.g.:\n2 Sol Ring (CMM) 410 *F*\n1 Rhystic Study (WOT) 25\n4 Lightning Bolt`}
+                    className="min-h-[260px] w-full flex-1 resize-none rounded-xl border border-slate-700 bg-slate-950 p-3.5 font-mono text-xs leading-relaxed text-slate-200 placeholder-slate-600 outline-none focus:border-amber-400"
+                  />
+                </div>
+
+                <div className="flex flex-col gap-3">
+                  <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+                    <h4 className="font-bold text-slate-100">Upload or Paste</h4>
+                    <p className="text-[11px] leading-relaxed text-slate-400">
+                      Load a `.csv` or `.txt` export file directly, or paste lines into the editor on the left. Set codes, collector numbers, and foil markers are matched automatically.
+                    </p>
                     <input
                       ref={fileInputRef}
                       type="file"
@@ -250,26 +257,18 @@ export function CollectionImportExportModal({
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 font-semibold text-slate-200 hover:border-amber-400/60 hover:text-amber-200"
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 font-semibold text-slate-200 hover:border-amber-400/60 hover:text-amber-200"
                     >
                       <FileUp className="h-3.5 w-3.5 text-amber-400" />
                       Upload .csv / .txt
                     </button>
                   </div>
 
-                  <textarea
-                    value={importText}
-                    onChange={(e) => setImportText(e.target.value)}
-                    rows={10}
-                    placeholder={`Paste CSV or plain text, e.g.:\n2 Sol Ring (CMM) 410 *F*\n1 Rhystic Study (WOT) 25\n4 Lightning Bolt`}
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 p-3 font-mono text-[11px] text-slate-200 placeholder-slate-600 outline-none focus:border-amber-400"
-                  />
-
                   <button
                     type="button"
                     disabled={!importText.trim() || isImporting}
                     onClick={() => void handleImport()}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-2 font-bold text-slate-950 transition hover:bg-amber-400 disabled:opacity-50"
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 font-bold text-slate-950 transition hover:bg-amber-400 disabled:opacity-50"
                   >
                     {isImporting ? (
                       <>
@@ -285,7 +284,7 @@ export function CollectionImportExportModal({
                   </button>
 
                   {importSummary && (
-                    <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3 text-[11px]">
+                    <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3.5 text-[11px]">
                       <p className="font-semibold text-emerald-200">
                         Imported {importSummary.totalCards.toLocaleString()} cards (format:{' '}
                         {importSummary.source}
@@ -295,139 +294,147 @@ export function CollectionImportExportModal({
                         ).
                       </p>
                       {importSummary.missingNames.length > 0 && (
-                        <p className="mt-1 text-amber-300">
+                        <p className="mt-1.5 text-amber-300">
                           Unrecognized ({importSummary.missingNames.length}):{' '}
                           {importSummary.missingNames.slice(0, 10).join(', ')}
                         </p>
                       )}
                     </div>
                   )}
-                </>
-              )}
-            </div>
-          )}
-
-          {tab === 'export' && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950 p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setExportFormat('csv')}
-                    className={`rounded-md px-2.5 py-1 font-semibold ${
-                      exportFormat === 'csv'
-                        ? 'bg-amber-500/20 text-amber-200'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    CSV (ManaBox / Moxfield)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setExportFormat('text')}
-                    className={`rounded-md px-2.5 py-1 font-semibold ${
-                      exportFormat === 'text'
-                        ? 'bg-amber-500/20 text-amber-200'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    Plain Text
-                  </button>
                 </div>
-                <span className="font-mono text-[11px] text-slate-400">
-                  {items.length.toLocaleString()} entries
-                </span>
               </div>
+            )}
+          </div>
+        )}
 
-              <textarea
-                readOnly
-                rows={11}
-                value={exportedContent}
-                className="w-full rounded-xl border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] text-slate-300 outline-none"
-              />
-
-              <div className="flex items-center gap-2">
+        {tab === 'export' && (
+          <div className="flex min-h-0 flex-1 flex-col gap-3">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950 p-0.5">
                 <button
                   type="button"
-                  onClick={() => void copyText(exportedContent, 'export')}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-semibold text-slate-200 hover:border-amber-400/50"
+                  onClick={() => setExportFormat('csv')}
+                  className={`rounded-md px-2.5 py-1 font-semibold ${
+                    exportFormat === 'csv'
+                      ? 'bg-amber-500/20 text-amber-200'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
                 >
-                  {copiedKey === 'export' ? (
-                    <>
-                      <Check className="h-3.5 w-3.5 text-emerald-400" />
-                      Copied
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3.5 w-3.5" />
-                      Copy to Clipboard
-                    </>
-                  )}
+                  CSV (ManaBox / Moxfield)
                 </button>
                 <button
                   type="button"
-                  onClick={handleDownloadExport}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 font-bold text-slate-950 hover:bg-amber-400"
+                  onClick={() => setExportFormat('text')}
+                  className={`rounded-md px-2.5 py-1 font-semibold ${
+                    exportFormat === 'text'
+                      ? 'bg-amber-500/20 text-amber-200'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
                 >
-                  <Download className="h-3.5 w-3.5" />
-                  Download .{exportFormat === 'csv' ? 'csv' : 'txt'}
+                  Plain Text
                 </button>
               </div>
+              <span className="font-mono text-[11px] text-slate-400">
+                {items.length.toLocaleString()} entries
+              </span>
             </div>
-          )}
 
-          {tab === 'share' && (
-            <div className="space-y-4">
-              {!collection ? (
-                <p className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-amber-200">
-                  Select a specific collection (such as a Trade Binder) to configure visibility and sharing.
+            <textarea
+              readOnly
+              rows={11}
+              value={exportedContent}
+              className={`min-h-[260px] w-full flex-1 resize-none rounded-xl border border-slate-800 bg-slate-950 p-3.5 font-mono text-xs leading-relaxed text-slate-300 outline-none ${
+                exportFormat === 'csv' ? 'overflow-x-auto whitespace-pre' : ''
+              }`}
+            />
+
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void copyText(exportedContent, 'export')}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 font-semibold text-slate-200 hover:border-amber-400/50"
+              >
+                {copiedKey === 'export' ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    Copy to Clipboard
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadExport}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2.5 font-bold text-slate-950 hover:bg-amber-400"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download .{exportFormat === 'csv' ? 'csv' : 'txt'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {tab === 'share' && (
+          <div className="space-y-4">
+            {!collection ? (
+              <p className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-4 text-amber-200">
+                Select a specific collection (such as a Trade Binder) to configure visibility and sharing.
+              </p>
+            ) : !cloudUser ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-5">
+                <p className="max-w-lg text-xs leading-relaxed text-slate-300">
+                  {isCloudConfigured
+                    ? 'Sign in to sync your collections across devices and share trade binders or wishlists with friends or via short link.'
+                    : 'Cloud accounts are not configured in this build. You can still export CSV or text above.'}
                 </p>
-              ) : !cloudUser ? (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
-                  <p className="max-w-md text-xs text-slate-300">
-                    {isCloudConfigured
-                      ? 'Sign in to sync your collections across devices and share trade binders or wishlists with friends or via short link.'
-                      : 'Cloud accounts are not configured in this build. You can still export CSV or text above.'}
-                  </p>
-                  {onOpenAuth && isCloudConfigured && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenAuth();
-                      }}
-                      className="rounded-xl bg-amber-500 px-3.5 py-2 font-bold text-slate-950 hover:bg-amber-400"
-                    >
-                      Sign In
-                    </button>
-                  )}
-                </div>
-              ) : !isVerified ? (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 p-4">
-                  <p className="text-amber-200">
-                    Verify your email address before sharing collections online.
-                  </p>
-                  {onOpenAuth && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenAuth();
-                      }}
-                      className="rounded-xl bg-amber-500 px-3.5 py-2 font-bold text-slate-950 hover:bg-amber-400"
-                    >
-                      Verify Account
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-3 rounded-xl border border-sky-500/35 bg-sky-950/20 p-4">
+                {onOpenAuth && isCloudConfigured && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenAuth();
+                    }}
+                    className="rounded-xl bg-amber-500 px-4 py-2 font-bold text-slate-950 hover:bg-amber-400"
+                  >
+                    Sign In
+                  </button>
+                )}
+              </div>
+            ) : !isVerified ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 p-5">
+                <p className="text-amber-200">
+                  Verify your email address before sharing collections online.
+                </p>
+                {onOpenAuth && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenAuth();
+                    }}
+                    className="rounded-xl bg-amber-500 px-4 py-2 font-bold text-slate-950 hover:bg-amber-400"
+                  >
+                    Verify Account
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="grid items-start gap-4 lg:grid-cols-2">
+                <div className="space-y-3 rounded-xl border border-sky-500/35 bg-sky-950/20 p-5">
                   <div className="flex items-center gap-2">
                     <Cloud className="h-4 w-4 text-sky-400" />
-                    <h3 className="font-bold text-sky-100">
+                    <h3 className="text-sm font-bold text-sky-100">
                       Visibility for &ldquo;{collection.name}&rdquo;
                     </h3>
                   </div>
+
+                  <p className="text-xs leading-relaxed text-slate-300">
+                    Control who can view this collection or trade binder online. Private collections stay strictly on your account.
+                  </p>
 
                   <div className="flex flex-wrap gap-2">
                     {(
@@ -452,9 +459,12 @@ export function CollectionImportExportModal({
                       </button>
                     ))}
                   </div>
+                </div>
 
-                  {isShareable && shareUrl && (
-                    <div className="space-y-2 pt-1">
+                <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/70 p-5">
+                  <h3 className="text-sm font-bold text-slate-100">Share Link &amp; Sync</h3>
+                  {isShareable && shareUrl ? (
+                    <div className="space-y-2.5">
                       <div className="flex items-center gap-2">
                         <input
                           type="text"
@@ -466,7 +476,7 @@ export function CollectionImportExportModal({
                         <button
                           type="button"
                           onClick={() => void copyText(shareUrl, 'share')}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2 font-semibold text-slate-950 hover:bg-sky-400"
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2 font-semibold text-slate-950 hover:bg-sky-400"
                         >
                           {copiedKey === 'share' ? (
                             <>
@@ -497,13 +507,19 @@ export function CollectionImportExportModal({
                         </div>
                       )}
                     </div>
+                  ) : (
+                    <p className="text-xs leading-relaxed text-slate-400">
+                      Choose <strong className="text-slate-200">Friends Only</strong>,{' '}
+                      <strong className="text-slate-200">Unlisted Link</strong>, or{' '}
+                      <strong className="text-slate-200">Public</strong> to generate a shareable link.
+                    </p>
                   )}
                 </div>
-              )}
-            </div>
-          )}
-        </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
-    </div>
+    </SubmenuDialog>
   );
 }

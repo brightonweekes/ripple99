@@ -7,11 +7,12 @@ import {
   Waves,
   X,
 } from 'lucide-react';
-import { useEffect, useId } from 'react';
+import { useId } from 'react';
 import { formatRippleThemeLabel } from '../search/rippleEngine.js';
 import type { CompactCard } from '../types/card.js';
 import type { CloudDeckRecord, DeckVisibility } from '../types/cloud.js';
 import { ColorIdentityBadges } from './ManaSymbol.js';
+import { SubmenuDialog } from './SubmenuDialog.js';
 
 export interface SharedDeckBannerProps {
   sharedDeck: CloudDeckRecord | null;
@@ -43,63 +44,48 @@ export function SharedDeckBanner({
   const titleId = useId();
   const isVisible = loading || Boolean(error) || Boolean(sharedDeck);
 
-  useEffect(() => {
-    if (!isVisible) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onDismiss();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isVisible, onDismiss]);
-
   if (!isVisible) return null;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-      onClick={onDismiss}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+    <SubmenuDialog
+      open={isVisible}
+      onClose={onDismiss}
+      size="sm"
+      heightMode="auto"
+      ariaLabelledBy={titleId}
+      panelClassName="border-violet-500/40"
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-violet-500/40 bg-slate-900 shadow-2xl"
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-violet-500/15 text-violet-300 ring-1 ring-violet-400/30">
-              <Link2 className="h-4 w-4" />
-            </div>
-            <div>
-              <h2 id={titleId} className="text-sm font-bold text-slate-100">
-                {sharedDeck ? sharedDeck.name : 'Shared Commander Deck'}
-              </h2>
-              {sharedDeck && (
-                <p className="text-[11px] text-slate-400">
-                  by <span className="font-mono text-violet-200">@{sharedDeck.ownerHandle}</span> ·{' '}
-                  {SHARED_VISIBILITY_LABEL[sharedDeck.visibility]}
-                </p>
-              )}
-            </div>
+      {/* Header */}
+      <div className="flex shrink-0 items-center justify-between border-b border-slate-800 px-5 py-3.5 sm:px-6">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-violet-500/15 text-violet-300 ring-1 ring-violet-400/30">
+            <Link2 className="h-4 w-4" />
           </div>
-
-          <button
-            type="button"
-            onClick={onDismiss}
-            aria-label="Dismiss shared deck preview"
-            className="rounded-lg border border-slate-700 bg-slate-950 p-1.5 text-slate-400 hover:text-white"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div>
+            <h2 id={titleId} className="text-sm font-bold text-slate-100 sm:text-base">
+              {sharedDeck ? sharedDeck.name : 'Shared Commander Deck'}
+            </h2>
+            {sharedDeck && (
+              <p className="text-[11px] text-slate-400">
+                by <span className="font-mono text-violet-200">@{sharedDeck.ownerHandle}</span> ·{' '}
+                {SHARED_VISIBILITY_LABEL[sharedDeck.visibility]}
+              </p>
+            )}
+          </div>
         </div>
 
-        {/* Body */}
-        <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Dismiss shared deck preview"
+          className="rounded-lg border border-slate-700 bg-slate-950 p-1.5 text-slate-400 hover:text-white"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Body */}
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-5 text-xs sm:p-6">
           {loading ? (
             <div className="flex flex-col items-center justify-center gap-3 py-8 text-slate-300">
               <Loader2 className="h-6 w-6 animate-spin text-violet-400" />
@@ -215,7 +201,7 @@ export function SharedDeckBanner({
               {sharedDeck.description?.trim() && (
                 <div className="space-y-1.5">
                   <div className="text-[11px] font-semibold text-slate-300">Deck Notes</div>
-                  <div className="max-h-36 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/80 p-3">
+                  <div className="max-h-52 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/80 p-3">
                     <p className="whitespace-pre-wrap text-[11px] leading-relaxed text-slate-300">
                       {sharedDeck.description}
                     </p>
@@ -244,7 +230,6 @@ export function SharedDeckBanner({
             </>
           ) : null}
         </div>
-      </div>
-    </div>
+    </SubmenuDialog>
   );
 }

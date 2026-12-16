@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { ROLE_BY_ID } from '../config/searchConfig.js';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock.js';
 import { canAddCardToDeck } from '../search/commanderRules.js';
 import type { CompactCard, ManaColor } from '../types/card.js';
 import type { DeckCardEntry, DeckDraft } from '../types/deck.js';
@@ -97,6 +98,8 @@ export function QuickDeckDrawer({
 }: QuickDeckDrawerProps) {
   const [confirmClear, setConfirmClear] = useState(false);
 
+  useBodyScrollLock(open);
+
   useEffect(() => {
     if (!open) {
       setConfirmClear(false);
@@ -148,11 +151,11 @@ export function QuickDeckDrawer({
       aria-modal="true"
       aria-label="Deck Draft Drawer"
       onClick={onClose}
-      className="fixed inset-0 z-40 flex justify-end bg-slate-950/75 backdrop-blur-xs"
+      className="fixed inset-0 z-40 flex justify-end overscroll-contain bg-slate-950/75 backdrop-blur-xs"
     >
       <aside
         onClick={(e) => e.stopPropagation()}
-        className="flex h-full w-full max-w-md flex-col border-l border-slate-800 bg-slate-950 shadow-2xl"
+        className="flex h-full w-full max-w-md flex-col overscroll-contain border-l border-slate-800 bg-slate-950 shadow-2xl lg:max-w-[520px] 2xl:max-w-[580px]"
       >
         {/* Drawer Header */}
         <div className="border-b border-slate-800 px-4 py-3.5">
@@ -261,7 +264,7 @@ export function QuickDeckDrawer({
         </div>
 
         {/* Scrollable Deck Contents */}
-        <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4">
           {/* Command Zone */}
           <section className="rounded-xl border border-amber-500/30 bg-amber-950/15 p-3">
             <div className="mb-2 flex items-center justify-between">

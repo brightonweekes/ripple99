@@ -1811,6 +1811,7 @@ export function App() {
         open={commandersAnalyzerState.open}
         collections={collectionsState.collections}
         initialCollectionId={commandersAnalyzerState.collectionId}
+        suppressEscapeClose={Boolean(inspectedMatch)}
         analyzeBuildCommanders={analyzeBuildCommanders}
         onStartDeckWithCommander={(commander, filterCollectionIds) => {
           const nextIdentity = setCommander(commander);

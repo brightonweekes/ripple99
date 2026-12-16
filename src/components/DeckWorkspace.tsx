@@ -44,6 +44,8 @@ import type {
   DeckGroupMode,
   RoleTargetKey,
 } from '../types/deck.js';
+import { useCardHoverPreview } from '../hooks/useCardHoverPreview.js';
+import { CardHoverPreview } from './CardHoverPreview.js';
 import { ColorIdentityBadges, ManaCostDisplay, ManaSymbolBadge } from './ManaSymbol.js';
 
 const VISIBILITY_OPTIONS: ReadonlyArray<{
@@ -220,6 +222,9 @@ export function DeckWorkspace({
   const [roleTargetInputDrafts, setRoleTargetInputDrafts] = useState<
     Partial<Record<RoleTargetKey, string>>
   >({});
+  const { preview: cardHoverPreview, getHoverProps: getCardHoverProps } = useCardHoverPreview({
+    resetKey: `${deck.id}:${groupMode}:${showConsidering}`,
+  });
 
   useEffect(() => {
     setEditingRoleTargets(false);
@@ -1065,6 +1070,7 @@ export function DeckWorkspace({
                     return (
                       <li
                         key={entry.card.id}
+                        {...getCardHoverProps(entry.card)}
                         className={`flex items-center gap-2 px-3 py-1.5 text-xs hover:bg-slate-900/70 ${
                           isIllegal || isOverLimit ? 'bg-rose-950/20' : ''
                         }`}
@@ -1084,7 +1090,7 @@ export function DeckWorkspace({
                               ? `${entry.card.name} — Outside Commander color identity`
                               : isOverLimit
                                 ? `${entry.card.name} — Exceeds copy limit`
-                                : entry.card.name
+                                : undefined
                           }
                         >
                           {entry.card.name}
@@ -1203,7 +1209,8 @@ export function DeckWorkspace({
                 {sideboardEntries.map((entry) => (
                   <div
                     key={entry.card.id}
-                    className="flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2 text-xs"
+                    {...getCardHoverProps(entry.card)}
+                    className="flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2 text-xs transition hover:border-slate-700 hover:bg-slate-900/90"
                   >
                     <span className="w-6 shrink-0 font-mono font-bold text-violet-300">
                       {entry.quantity}x
@@ -1259,6 +1266,8 @@ export function DeckWorkspace({
           </div>
         )}
       </section>
+
+      <CardHoverPreview preview={cardHoverPreview} />
     </div>
   );
 }

@@ -56,6 +56,7 @@ import {
   type ScanCaptureMode,
 } from '../hooks/useCardScannerSession.js';
 import type { ResolvedCardsMap } from '../hooks/useCardSearch.js';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock.js';
 import { computeGuideRect } from '../scanner/cardGeometry.js';
 import type { CompactCard } from '../types/card.js';
 import type { CollectionRecord } from '../types/collection.js';
@@ -68,6 +69,7 @@ import type {
   ScannedPrintingResult,
   ScryfallPrintingInfo,
 } from '../types/scanner.js';
+import { SUBMENU_SIZE_TOKENS } from './SubmenuDialog.js';
 
 const MATCH_METHOD_LABELS: Readonly<Record<ScannedPrintingCandidate['matchMethod'], string>> = {
   'unique-printing': 'Unique Printing',
@@ -1190,6 +1192,8 @@ export function CardScannerModal({
   onNotify,
   onClose,
 }: CardScannerModalProps) {
+  useBodyScrollLock(open);
+
   const [captureMode, setCaptureMode] = useState<ScanCaptureMode>('rapid');
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [showAllPrintings, setShowAllPrintings] = useState(false);
@@ -1754,13 +1758,14 @@ export function CardScannerModal({
       role="dialog"
       aria-modal="true"
       aria-label="MTG Card Scanner"
+      data-submenu-size="lg"
       onDragOver={(e) => {
         e.preventDefault();
         setIsDragOver(true);
       }}
       onDragLeave={() => setIsDragOver(false)}
       onDrop={handleDrop}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-0 backdrop-blur-sm md:p-4 lg:p-5 xl:p-6 md:short:p-1.5 compact-h:p-0"
+      className={`fixed inset-0 z-50 flex items-center justify-center overscroll-contain ${SUBMENU_SIZE_TOKENS.lg.workspace.backdrop}`}
     >
       <input
         ref={fileInputRef}
@@ -1773,7 +1778,7 @@ export function CardScannerModal({
 
       <div
         data-testid="card-scanner-dialog"
-        className={`relative flex h-[100dvh] max-h-[100dvh] w-full flex-col overflow-hidden bg-slate-950 shadow-2xl transition max-md:pt-[env(safe-area-inset-top)] md:h-[min(94dvh,1120px)] md:max-h-[96dvh] md:max-w-[1840px] md:rounded-2xl md:border lg:h-[min(92dvh,1120px)] md:short:h-[96dvh] compact-h:h-[100dvh] compact-h:max-h-[100dvh] compact-h:rounded-none compact-h:border-0 ${
+        className={`relative flex flex-col overflow-hidden overscroll-contain bg-slate-950 shadow-2xl transition ${SUBMENU_SIZE_TOKENS.lg.workspace.panel} ${
           isDragOver ? 'md:border-amber-400 md:ring-2 md:ring-amber-400/40' : 'md:border-slate-800'
         }`}
       >

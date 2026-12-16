@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock.js';
 import {
   BUDGET_PRESETS,
   CARD_TYPE_OPTIONS,
@@ -148,6 +149,7 @@ export function FilterSidebar({
   onResetFilters,
   onFindPartner,
 }: FilterSidebarProps) {
+  useBodyScrollLock(mobileOpen);
   const [colorTab, setColorTab] = useState<'identity' | 'colors'>('identity');
   const [showAllMechanics, setShowAllMechanics] = useState(false);
   const [rippleInput, setRippleInput] = useState('');
@@ -1095,12 +1097,12 @@ export function FilterSidebar({
 
       {/* Mobile Slide-Over Drawer */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
+        <div className="fixed inset-0 z-50 flex overscroll-contain lg:hidden">
           <div
             className="fixed inset-0 bg-slate-950/75 backdrop-blur-xs"
             onClick={onCloseMobile}
           />
-          <aside className="relative z-10 h-full w-80 max-w-[85vw] border-r border-slate-800 bg-slate-900 shadow-2xl">
+          <aside className="relative z-10 h-full w-80 max-w-[85vw] overscroll-contain border-r border-slate-800 bg-slate-900 shadow-2xl">
             {sidebarContent}
           </aside>
         </div>

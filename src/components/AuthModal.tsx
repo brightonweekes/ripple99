@@ -19,6 +19,7 @@ import {
   validatePassword,
 } from '../cloud/validation.js';
 import type { CloudUser } from '../types/cloud.js';
+import { SubmenuDialog } from './SubmenuDialog.js';
 
 export type AuthMode = 'signin' | 'signup' | 'reset';
 
@@ -139,20 +140,6 @@ export function AuthModal({
       clearedForCloseRef.current = false;
     }
   }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        clearedForCloseRef.current = true;
-        onClearErrorRef.current();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -289,48 +276,44 @@ export function AuthModal({
           : 'Sign In to Cloud Sync';
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-      onClick={handleClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+    <SubmenuDialog
+      open={open}
+      onClose={handleClose}
+      size="sm"
+      heightMode="auto"
+      ariaLabelledBy={titleId}
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl"
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/30">
-              {!isConfigured ? (
-                <CloudOff className="h-4 w-4" />
-              ) : isVerifyView ? (
-                <Mail className="h-4 w-4" />
-              ) : mode === 'signup' ? (
-                <UserPlus className="h-4 w-4" />
-              ) : (
-                <KeyRound className="h-4 w-4" />
-              )}
-            </div>
-            <h2 id={titleId} className="text-sm font-bold text-slate-100">
-              {headingText}
-            </h2>
+      {/* Header */}
+      <div className="flex shrink-0 items-center justify-between border-b border-slate-800 px-5 py-3.5 sm:px-6">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/30">
+            {!isConfigured ? (
+              <CloudOff className="h-4 w-4" />
+            ) : isVerifyView ? (
+              <Mail className="h-4 w-4" />
+            ) : mode === 'signup' ? (
+              <UserPlus className="h-4 w-4" />
+            ) : (
+              <KeyRound className="h-4 w-4" />
+            )}
           </div>
-
-          <button
-            type="button"
-            onClick={handleClose}
-            aria-label="Close authentication modal"
-            className="rounded-lg border border-slate-700 bg-slate-950 p-1.5 text-slate-400 hover:text-white"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <h2 id={titleId} className="text-sm font-bold text-slate-100 sm:text-base">
+            {headingText}
+          </h2>
         </div>
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 text-xs">
+        <button
+          type="button"
+          onClick={handleClose}
+          aria-label="Close authentication modal"
+          className="rounded-lg border border-slate-700 bg-slate-950 p-1.5 text-slate-400 hover:text-white"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Body */}
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 text-xs sm:p-6">
           {!isConfigured ? (
             <div className="space-y-4">
               <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-4 text-slate-200">
@@ -578,97 +561,99 @@ export function AuthModal({
                 </div>
 
                 {mode !== 'reset' && (
-                  <div>
-                    <div className="mb-1 flex items-center justify-between">
-                      <label htmlFor="auth-password" className="font-semibold text-slate-200">
-                        Password
-                      </label>
-                      {mode === 'signin' && (
+                  <div className={`grid gap-3.5 ${mode === 'signup' ? 'sm:grid-cols-2' : ''}`}>
+                    <div>
+                      <div className="mb-1 flex items-center justify-between">
+                        <label htmlFor="auth-password" className="font-semibold text-slate-200">
+                          Password
+                        </label>
+                        {mode === 'signin' && (
+                          <button
+                            type="button"
+                            onClick={() => switchMode('reset')}
+                            className="text-[11px] font-medium text-sky-300 hover:text-sky-200"
+                          >
+                            Forgot password?
+                          </button>
+                        )}
+                      </div>
+                      <div className="relative">
+                        <input
+                          id="auth-password"
+                          type={showPassword ? 'text' : 'password'}
+                          autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                          value={passwordInput}
+                          onChange={(e) => {
+                            setPasswordInput(e.target.value);
+                            clearFeedback();
+                          }}
+                          placeholder={
+                            mode === 'signup' ? 'At least 8 characters' : 'Enter your password'
+                          }
+                          className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pl-3 pr-9 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-amber-400"
+                        />
                         <button
                           type="button"
-                          onClick={() => switchMode('reset')}
-                          className="text-[11px] font-medium text-sky-300 hover:text-sky-200"
+                          onClick={() => setShowPassword((prev) => !prev)}
+                          aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-200"
                         >
-                          Forgot password?
+                          {showPassword ? (
+                            <EyeOff className="h-3.5 w-3.5" />
+                          ) : (
+                            <Eye className="h-3.5 w-3.5" />
+                          )}
                         </button>
+                      </div>
+
+                      {mode === 'signup' && passwordInput.length > 0 && (
+                        <div className="mt-2 space-y-1">
+                          <div className="grid grid-cols-3 gap-1">
+                            {[1, 2, 3].map((step) => (
+                              <div
+                                key={step}
+                                className={`h-1 rounded-full transition ${
+                                  step <= strengthMeta.bars
+                                    ? strengthMeta.barClass
+                                    : 'bg-slate-800'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                          <p className={`text-[11px] ${strengthMeta.textClass}`}>
+                            {passwordCheck.valid
+                              ? `Password strength: ${strengthMeta.label}`
+                              : passwordCheck.error}
+                          </p>
+                        </div>
                       )}
                     </div>
-                    <div className="relative">
-                      <input
-                        id="auth-password"
-                        type={showPassword ? 'text' : 'password'}
-                        autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-                        value={passwordInput}
-                        onChange={(e) => {
-                          setPasswordInput(e.target.value);
-                          clearFeedback();
-                        }}
-                        placeholder={
-                          mode === 'signup' ? 'At least 8 characters' : 'Enter your password'
-                        }
-                        className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pl-3 pr-9 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-amber-400"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((prev) => !prev)}
-                        aria-label={showPassword ? 'Hide password' : 'Show password'}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-200"
-                      >
-                        {showPassword ? (
-                          <EyeOff className="h-3.5 w-3.5" />
-                        ) : (
-                          <Eye className="h-3.5 w-3.5" />
+
+                    {mode === 'signup' && (
+                      <div>
+                        <label
+                          htmlFor="auth-confirm-password"
+                          className="mb-1 block font-semibold text-slate-200"
+                        >
+                          Confirm Password
+                        </label>
+                        <input
+                          id="auth-confirm-password"
+                          type={showPassword ? 'text' : 'password'}
+                          autoComplete="new-password"
+                          value={confirmPasswordInput}
+                          onChange={(e) => {
+                            setConfirmPasswordInput(e.target.value);
+                            clearFeedback();
+                          }}
+                          placeholder="Re-enter your password"
+                          aria-invalid={confirmPasswordInput.length > 0 && !passwordsMatch}
+                          className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-amber-400"
+                        />
+                        {confirmPasswordInput.length > 0 && !passwordsMatch && (
+                          <p className="mt-1 text-[11px] text-rose-300">Passwords do not match.</p>
                         )}
-                      </button>
-                    </div>
-
-                    {mode === 'signup' && passwordInput.length > 0 && (
-                      <div className="mt-2 space-y-1">
-                        <div className="grid grid-cols-3 gap-1">
-                          {[1, 2, 3].map((step) => (
-                            <div
-                              key={step}
-                              className={`h-1 rounded-full transition ${
-                                step <= strengthMeta.bars
-                                  ? strengthMeta.barClass
-                                  : 'bg-slate-800'
-                              }`}
-                            />
-                          ))}
-                        </div>
-                        <p className={`text-[11px] ${strengthMeta.textClass}`}>
-                          {passwordCheck.valid
-                            ? `Password strength: ${strengthMeta.label}`
-                            : passwordCheck.error}
-                        </p>
                       </div>
-                    )}
-                  </div>
-                )}
-
-                {mode === 'signup' && (
-                  <div>
-                    <label
-                      htmlFor="auth-confirm-password"
-                      className="mb-1 block font-semibold text-slate-200"
-                    >
-                      Confirm Password
-                    </label>
-                    <input
-                      id="auth-confirm-password"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete="new-password"
-                      value={confirmPasswordInput}
-                      onChange={(e) => {
-                        setConfirmPasswordInput(e.target.value);
-                        clearFeedback();
-                      }}
-                      placeholder="Re-enter your password"
-                      aria-invalid={confirmPasswordInput.length > 0 && !passwordsMatch}
-                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-amber-400"
-                    />
-                    {confirmPasswordInput.length > 0 && !passwordsMatch && (
-                      <p className="mt-1 text-[11px] text-rose-300">Passwords do not match.</p>
                     )}
                   </div>
                 )}
@@ -718,7 +703,6 @@ export function AuthModal({
             </div>
           )}
         </div>
-      </div>
-    </div>
+      </SubmenuDialog>
   );
 }

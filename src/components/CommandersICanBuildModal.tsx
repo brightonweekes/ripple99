@@ -10,11 +10,13 @@ import type {
   CommanderBuildCandidate,
 } from '../types/search.js';
 import { ColorIdentityBadges } from './ManaSymbol.js';
+import { SubmenuDialog } from './SubmenuDialog.js';
 
 export interface CommandersICanBuildModalProps {
   open: boolean;
   collections: readonly CollectionRecord[];
   initialCollectionId?: string;
+  suppressEscapeClose?: boolean;
   analyzeBuildCommanders: (
     request: AnalyzeBuildCommandersRequest,
   ) => Promise<AnalyzeBuildCommandersResponse>;
@@ -27,6 +29,7 @@ export function CommandersICanBuildModal({
   open,
   collections,
   initialCollectionId = ALL_OWNED_COLLECTION_ID,
+  suppressEscapeClose = false,
   analyzeBuildCommanders,
   onStartDeckWithCommander,
   onInspectCard,
@@ -43,18 +46,6 @@ export function CommandersICanBuildModal({
       setSelectedCollectionId(initialCollectionId);
     }
   }, [initialCollectionId, open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -89,152 +80,150 @@ export function CommandersICanBuildModal({
   const candidates: CommanderBuildCandidate[] = result?.candidates ?? [];
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Commanders I Can Build"
-      onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+    <SubmenuDialog
+      open={open}
+      onClose={onClose}
+      size="lg"
+      heightMode="workspace"
+      ariaLabel="Commanders I Can Build"
+      suppressEscapeClose={suppressEscapeClose}
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl"
-      >
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-5 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-amber-500/40 bg-amber-500/15 text-amber-300">
-              <Crown className="h-4.5 w-4.5" />
-            </div>
-            <div>
-              <h2 className="text-sm font-bold text-slate-100">Commanders I Can Build</h2>
-              <p className="text-[11px] text-slate-400">
-                Ranked by owned synergy depth, color-identity pool, and Commander role coverage
-              </p>
-            </div>
+      {/* Header */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-4 py-3 sm:px-6 sm:py-3.5 short:py-2.5">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-amber-500/40 bg-amber-500/15 text-amber-300">
+            <Crown className="h-4.5 w-4.5" />
           </div>
+          <div>
+            <h2 className="text-sm font-bold text-slate-100 sm:text-base">Commanders I Can Build</h2>
+            <p className="text-[11px] text-slate-400">
+              Ranked by owned synergy depth, color-identity pool, and Commander role coverage
+            </p>
+          </div>
+        </div>
 
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close Commanders I Can Build"
+          className="rounded-lg border border-slate-700 bg-slate-950 p-1.5 text-slate-400 hover:text-white"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Mode & Collection Controls */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 bg-slate-950/50 px-4 py-3 text-xs sm:px-6">
+        <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-950 p-1">
           <button
             type="button"
-            onClick={onClose}
-            aria-label="Close Commanders I Can Build"
-            className="rounded-lg border border-slate-700 bg-slate-950 p-1.5 text-slate-400 hover:text-white"
+            onClick={() => setMode('owned-commanders')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition ${
+              mode === 'owned-commanders'
+                ? 'bg-amber-500 text-slate-950'
+                : 'text-slate-300 hover:text-white'
+            }`}
           >
-            <X className="h-4 w-4" />
+            <Crown className="h-3.5 w-3.5" />
+            Commanders I Own
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('discover-unowned')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition ${
+              mode === 'discover-unowned'
+                ? 'bg-violet-500 text-white'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Compass className="h-3.5 w-3.5" />
+            Discover New Commanders
           </button>
         </div>
 
-        {/* Mode & Collection Controls */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 bg-slate-950/50 px-5 py-3 text-xs">
-          <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-950 p-1">
-            <button
-              type="button"
-              onClick={() => setMode('owned-commanders')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition ${
-                mode === 'owned-commanders'
-                  ? 'bg-amber-500 text-slate-950'
-                  : 'text-slate-300 hover:text-white'
-              }`}
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-1.5 text-slate-400">
+            <span>From:</span>
+            <select
+              aria-label="Collection pool for commander analysis"
+              value={selectedCollectionId}
+              onChange={(e) => setSelectedCollectionId(e.target.value)}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-100 outline-none focus:border-amber-400"
             >
-              <Crown className="h-3.5 w-3.5" />
-              Commanders I Own
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('discover-unowned')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition ${
-                mode === 'discover-unowned'
-                  ? 'bg-violet-500 text-white'
-                  : 'text-slate-300 hover:text-white'
-              }`}
+              <option value={ALL_OWNED_COLLECTION_ID}>All Owned Collections</option>
+              {collections.map((col) => (
+                <option key={col.id} value={col.id}>
+                  {col.name} ({col.totalCards})
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {mode === 'discover-unowned' && (
+            <select
+              aria-label="Max unowned commander price"
+              value={maxPriceUsd === null ? '' : String(maxPriceUsd)}
+              onChange={(e) => setMaxPriceUsd(e.target.value ? Number(e.target.value) : null)}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-100 outline-none focus:border-violet-400"
             >
-              <Compass className="h-3.5 w-3.5" />
-              Discover New Commanders
-            </button>
+              <option value="">Any Commander Price</option>
+              <option value="2">Commander ≤ $2</option>
+              <option value="5">Commander ≤ $5</option>
+              <option value="15">Commander ≤ $15</option>
+            </select>
+          )}
+        </div>
+      </div>
+
+      {/* Results */}
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6">
+        {loading ? (
+          <div className="flex flex-col items-center justify-center gap-2 py-16 text-xs text-slate-400">
+            <Loader2 className="h-6 w-6 animate-spin text-amber-400" />
+            Analyzing synergies across your collection...
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-1.5 text-slate-400">
-              <span>From:</span>
-              <select
-                aria-label="Collection pool for commander analysis"
-                value={selectedCollectionId}
-                onChange={(e) => setSelectedCollectionId(e.target.value)}
-                className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-100 outline-none focus:border-amber-400"
+        ) : (result?.ownedPoolSize ?? 0) === 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-800 p-10 text-center">
+            <p className="text-sm font-semibold text-slate-200">No Commander-legal cards found in this collection yet</p>
+            <p className="mt-1 text-xs text-slate-400">
+              Scan cards, import a CSV/list, or add cards to your collection to see which Commanders you can build today.
+            </p>
+          </div>
+        ) : candidates.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-800 p-10 text-center">
+            <p className="text-sm font-semibold text-slate-200">
+              {mode === 'owned-commanders'
+                ? 'No owned Commanders found in this collection'
+                : 'No matching Commanders found with your current filter'}
+            </p>
+            <p className="mt-1 text-xs text-slate-400">
+              {mode === 'owned-commanders'
+                ? 'Try switching to "Discover New Commanders" to see Commanders you could pick up to lead the cards you already own!'
+                : 'Add more cards or relax the price filter to see suggestions.'}
+            </p>
+            {mode === 'owned-commanders' && (
+              <button
+                type="button"
+                onClick={() => setMode('discover-unowned')}
+                className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-violet-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-violet-400"
               >
-                <option value={ALL_OWNED_COLLECTION_ID}>All Owned Collections</option>
-                {collections.map((col) => (
-                  <option key={col.id} value={col.id}>
-                    {col.name} ({col.totalCards})
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            {mode === 'discover-unowned' && (
-              <select
-                aria-label="Max unowned commander price"
-                value={maxPriceUsd === null ? '' : String(maxPriceUsd)}
-                onChange={(e) => setMaxPriceUsd(e.target.value ? Number(e.target.value) : null)}
-                className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-100 outline-none focus:border-violet-400"
-              >
-                <option value="">Any Commander Price</option>
-                <option value="2">Commander ≤ $2</option>
-                <option value="5">Commander ≤ $5</option>
-                <option value="15">Commander ≤ $15</option>
-              </select>
+                <Compass className="h-3.5 w-3.5" />
+                Discover New Commanders
+              </button>
             )}
           </div>
-        </div>
+        ) : (
+          <div className="space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+              <span>
+                Evaluated against <strong className="text-slate-200">{result?.ownedPoolSize.toLocaleString()}</strong> unique Commander-legal cards in pool
+              </span>
+              <span className="font-mono">
+                {candidates.length} matches · {result?.executionTimeMs.toFixed(1)} ms
+              </span>
+            </div>
 
-        {/* Results */}
-        <div className="flex-1 overflow-y-auto p-5">
-          {loading ? (
-            <div className="flex flex-col items-center justify-center gap-2 py-16 text-xs text-slate-400">
-              <Loader2 className="h-6 w-6 animate-spin text-amber-400" />
-              Analyzing synergies across your collection...
-            </div>
-          ) : (result?.ownedPoolSize ?? 0) === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-800 p-10 text-center">
-              <p className="text-sm font-semibold text-slate-200">No Commander-legal cards found in this collection yet</p>
-              <p className="mt-1 text-xs text-slate-400">
-                Scan cards, import a CSV/list, or add cards to your collection to see which Commanders you can build today.
-              </p>
-            </div>
-          ) : candidates.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-800 p-10 text-center">
-              <p className="text-sm font-semibold text-slate-200">
-                {mode === 'owned-commanders'
-                  ? 'No owned Commanders found in this collection'
-                  : 'No matching Commanders found with your current filter'}
-              </p>
-              <p className="mt-1 text-xs text-slate-400">
-                {mode === 'owned-commanders'
-                  ? 'Try switching to "Discover New Commanders" to see Commanders you could pick up to lead the cards you already own!'
-                  : 'Add more cards or relax the price filter to see suggestions.'}
-              </p>
-              {mode === 'owned-commanders' && (
-                <button
-                  type="button"
-                  onClick={() => setMode('discover-unowned')}
-                  className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-violet-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-violet-400"
-                >
-                  <Compass className="h-3.5 w-3.5" />
-                  Discover New Commanders
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-                <span>
-                  Evaluated against <strong className="text-slate-200">{result?.ownedPoolSize.toLocaleString()}</strong> unique Commander-legal cards in pool
-                </span>
-                <span className="font-mono">
-                  {candidates.length} matches · {result?.executionTimeMs.toFixed(1)} ms
-                </span>
-              </div>
-
+            <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2 3xl:grid-cols-3">
               {candidates.map((cand) => (
                 <div
                   key={cand.commander.id}
@@ -244,14 +233,14 @@ export function CommandersICanBuildModal({
                   <button
                     type="button"
                     onClick={() => onInspectCard?.(cand.commander)}
-                    className="h-24 w-17 shrink-0 overflow-hidden rounded-lg border border-slate-700/80 bg-slate-900"
+                    className="mtg-card-corners h-24 w-17 shrink-0 overflow-hidden border border-slate-700/80 bg-slate-900 sm:h-28 sm:w-20"
                   >
                     {cand.commander.imageSmall ? (
                       <img
                         src={cand.commander.imageSmall}
                         alt={cand.commander.name}
                         loading="lazy"
-                        className="h-full w-full object-cover"
+                        className="h-full w-full scale-[1.015] object-cover"
                       />
                     ) : (
                       <div className="flex h-full w-full items-center justify-center text-[10px] text-slate-500">
@@ -281,10 +270,10 @@ export function CommandersICanBuildModal({
                             </span>
                           )}
                         </div>
-                        <p className="text-[11px] text-slate-400">{cand.commander.typeLine}</p>
+                        <p className="truncate text-[11px] text-slate-400">{cand.commander.typeLine}</p>
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex shrink-0 items-center gap-2">
                         <div className="text-right">
                           <div className="font-mono text-sm font-bold text-amber-300">
                             {cand.readinessScore}%
@@ -347,9 +336,9 @@ export function CommandersICanBuildModal({
                 </div>
               ))}
             </div>
-          )}
-        </div>
+          </div>
+        )}
       </div>
-    </div>
+    </SubmenuDialog>
   );
 }

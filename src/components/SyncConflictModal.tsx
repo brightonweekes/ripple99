@@ -7,7 +7,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useEffect, useId } from 'react';
+import { useId } from 'react';
 import type { SavedDeckRecord } from '../db/cardDb.js';
 import type {
   CardListEntry,
@@ -18,6 +18,7 @@ import type {
   SyncConflict,
 } from '../types/cloud.js';
 import type { CloudCollectionRecord, CollectionRecord } from '../types/collection.js';
+import { SubmenuDialog } from './SubmenuDialog.js';
 
 export type ConflictResolution = 'keep-cloud' | 'keep-local' | 'keep-both';
 
@@ -215,9 +216,9 @@ function ConflictSideCard({
           </div>
         )}
 
-        <div className="rounded-lg border border-slate-800/90 bg-slate-900/75 p-2.5">
+        <div className="rounded-lg border border-slate-800/90 bg-slate-900/75 p-3">
           {summary.description?.trim() ? (
-            <p className="line-clamp-3 text-[11px] leading-relaxed text-slate-300">
+            <p className="line-clamp-6 text-[11px] leading-relaxed text-slate-300">
               {summary.description}
             </p>
           ) : (
@@ -244,129 +245,109 @@ export function SyncConflictModal({
 }: SyncConflictModalProps) {
   const titleId = useId();
 
-  useEffect(() => {
-    if (!conflict) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !resolving) {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [conflict, resolving, onClose]);
-
   if (!conflict) return null;
 
   const summaries = buildSideSummaries(conflict);
   const itemNoun = conflict.kind === 'deck' ? 'deck' : 'card list';
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-      onClick={() => {
-        if (!resolving) onClose();
-      }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+    <SubmenuDialog
+      open={Boolean(conflict)}
+      onClose={onClose}
+      size="md"
+      heightMode="auto"
+      ariaLabelledBy={titleId}
+      disableDismiss={resolving}
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl"
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/30">
-              <AlertTriangle className="h-4 w-4" />
-            </div>
-            <div>
-              <h2 id={titleId} className="text-sm font-bold text-slate-100">
-                Resolve Sync Conflict
-              </h2>
-              <p className="text-[11px] text-slate-400">
-                Detected {formatConflictDate(conflict.detectedAt)}
-              </p>
-            </div>
+      {/* Header */}
+      <div className="flex shrink-0 items-center justify-between border-b border-slate-800 px-4 py-3 sm:px-6 sm:py-3.5">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/30">
+            <AlertTriangle className="h-4 w-4" />
           </div>
+          <div>
+            <h2 id={titleId} className="text-sm font-bold text-slate-100 sm:text-base">
+              Resolve Sync Conflict
+            </h2>
+            <p className="text-[11px] text-slate-400">
+              Detected {formatConflictDate(conflict.detectedAt)}
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          disabled={resolving}
+          onClick={onClose}
+          aria-label="Close sync conflict modal"
+          className="rounded-lg border border-slate-700 bg-slate-950 p-1.5 text-slate-400 hover:text-white disabled:opacity-40"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Body */}
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 text-xs sm:p-6">
+        <p className="leading-relaxed text-slate-300">
+          This {itemNoun} was changed both on this device and in the cloud. Choose which version
+          to keep, or save both so nothing is lost.
+        </p>
+
+        <div className="grid gap-4 md:grid-cols-2">
+          <ConflictSideCard
+            title="This Device (Local)"
+            accent="amber"
+            icon="local"
+            summary={summaries.local}
+          />
+          <ConflictSideCard
+            title="Cloud (Other Device)"
+            accent="sky"
+            icon="cloud"
+            summary={summaries.cloud}
+          />
+        </div>
+
+        <div className="grid gap-2.5 border-t border-slate-800 pt-4 md:grid-cols-3">
+          <button
+            type="button"
+            disabled={resolving}
+            onClick={() => void onResolve('keep-cloud')}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2.5 font-semibold text-slate-950 transition hover:bg-sky-400 disabled:opacity-50"
+          >
+            {resolving ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Cloud className="h-3.5 w-3.5" />
+            )}
+            Keep Cloud Version
+          </button>
 
           <button
             type="button"
             disabled={resolving}
-            onClick={onClose}
-            aria-label="Close sync conflict modal"
-            className="rounded-lg border border-slate-700 bg-slate-950 p-1.5 text-slate-400 hover:text-white disabled:opacity-40"
+            onClick={() => void onResolve('keep-local')}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2.5 font-semibold text-slate-950 transition hover:bg-amber-400 disabled:opacity-50"
           >
-            <X className="h-4 w-4" />
+            {resolving ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Laptop className="h-3.5 w-3.5" />
+            )}
+            Keep This Device
+          </button>
+
+          <button
+            type="button"
+            disabled={resolving}
+            onClick={() => void onResolve('keep-both')}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-500/45 bg-emerald-500/15 px-4 py-2.5 font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-50"
+          >
+            <CopyPlus className="h-3.5 w-3.5" />
+            Keep Both (Save Local as Copy)
           </button>
         </div>
-
-        {/* Body */}
-        <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
-          <p className="leading-relaxed text-slate-300">
-            This {itemNoun} was changed both on this device and in the cloud. Choose which version
-            to keep, or save both so nothing is lost.
-          </p>
-
-          <div className="grid gap-3 md:grid-cols-2">
-            <ConflictSideCard
-              title="This Device (Local)"
-              accent="amber"
-              icon="local"
-              summary={summaries.local}
-            />
-            <ConflictSideCard
-              title="Cloud (Other Device)"
-              accent="sky"
-              icon="cloud"
-              summary={summaries.cloud}
-            />
-          </div>
-
-          <div className="space-y-2 border-t border-slate-800 pt-4">
-            <div className="grid gap-2 sm:grid-cols-2">
-              <button
-                type="button"
-                disabled={resolving}
-                onClick={() => void onResolve('keep-cloud')}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2.5 font-semibold text-slate-950 transition hover:bg-sky-400 disabled:opacity-50"
-              >
-                {resolving ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Cloud className="h-3.5 w-3.5" />
-                )}
-                Keep Cloud Version
-              </button>
-
-              <button
-                type="button"
-                disabled={resolving}
-                onClick={() => void onResolve('keep-local')}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2.5 font-semibold text-slate-950 transition hover:bg-amber-400 disabled:opacity-50"
-              >
-                {resolving ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Laptop className="h-3.5 w-3.5" />
-                )}
-                Keep This Device
-              </button>
-            </div>
-
-            <button
-              type="button"
-              disabled={resolving}
-              onClick={() => void onResolve('keep-both')}
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-500/45 bg-emerald-500/15 px-4 py-2.5 font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-50"
-            >
-              <CopyPlus className="h-3.5 w-3.5" />
-              Keep Both (Save Local as Copy)
-            </button>
-          </div>
-        </div>
       </div>
-    </div>
+    </SubmenuDialog>
   );
 }
