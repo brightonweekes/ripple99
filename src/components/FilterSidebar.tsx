@@ -9,7 +9,7 @@ import {
   Waves,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   BUDGET_PRESETS,
   CARD_TYPE_OPTIONS,
@@ -37,8 +37,15 @@ import {
 } from '../search/rippleEngine.js';
 import type { CardRarity, CompactCard, FunctionalRole, ManaColor, PartnerCategory } from '../types/card.js';
 import { ALL_OWNED_COLLECTION_ID, type CollectionRecord } from '../types/collection.js';
-import type { CmcOperator, CollectionFilterMode, ColorMatchMode, SearchFilter } from '../types/search.js';
+import type {
+  CmcOperator,
+  CollectionFilterMode,
+  ColorMatchMode,
+  SearchFilter,
+  SubtypeMatchMode,
+} from '../types/search.js';
 import { ColorIdentityBadges, ManaSymbolBadge } from './ManaSymbol.js';
+import { SubtypeAutocomplete } from './SubtypeAutocomplete.js';
 
 const EXTRA_KEYWORD_SUGGESTIONS = [
   'Deathtouch',
@@ -120,6 +127,7 @@ function ManaFilterButton({
 
 interface FilterSidebarProps {
   filter: SearchFilter;
+  availableSubtypes?: readonly string[];
   commanders: readonly CompactCard[];
   collections?: readonly CollectionRecord[];
   mobileOpen: boolean;
@@ -131,6 +139,7 @@ interface FilterSidebarProps {
 
 export function FilterSidebar({
   filter,
+  availableSubtypes,
   commanders,
   collections = [],
   mobileOpen,
@@ -143,8 +152,6 @@ export function FilterSidebar({
   const [showAllMechanics, setShowAllMechanics] = useState(false);
   const [rippleInput, setRippleInput] = useState('');
   const [rippleFocused, setRippleFocused] = useState(false);
-  const [subtypeInput, setSubtypeInput] = useState('');
-  const [subtypeFocused, setSubtypeFocused] = useState(false);
 
   const rippleSuggestions = useMemo(() => {
     const q = rippleInput.trim().toLowerCase();
@@ -157,14 +164,6 @@ export function FilterSidebar({
           item.id.toLowerCase().includes(q)),
     ).slice(0, 8);
   }, [rippleInput, filter.themes]);
-
-  const subtypeSuggestions = useMemo(() => {
-    const q = subtypeInput.trim().toLowerCase();
-    const existing = new Set(filter.subtypes.map((s) => s.toLowerCase()));
-    return POPULAR_SUBTYPES.filter(
-      (sub) => !existing.has(sub.toLowerCase()) && (!q || sub.toLowerCase().includes(q)),
-    ).slice(0, 8);
-  }, [subtypeInput, filter.subtypes]);
 
   const toggleColorIdentity = (color: ManaColor) => {
     if (filter.colorIdentity === null) {
@@ -270,18 +269,26 @@ export function FilterSidebar({
     onUpdateFilter({ rarities: next });
   };
 
-  const addSubtype = (rawSubtype: string) => {
-    const clean = rawSubtype.trim();
-    if (!clean) return;
-    if (!filter.subtypes.some((s) => s.toLowerCase() === clean.toLowerCase())) {
-      onUpdateFilter({ subtypes: [...filter.subtypes, clean] });
-    }
-    setSubtypeInput('');
-  };
+  const addSubtype = useCallback(
+    (rawSubtype: string) => {
+      const clean = rawSubtype.trim();
+      if (!clean) return;
+      if (!filter.subtypes.some((s) => s.toLowerCase() === clean.toLowerCase())) {
+        onUpdateFilter({ subtypes: [...filter.subtypes, clean] });
+      }
+    },
+    [filter.subtypes, onUpdateFilter],
+  );
 
   const removeSubtype = (sub: string) => {
-    onUpdateFilter({ subtypes: filter.subtypes.filter((s) => s !== sub) });
+    const next = filter.subtypes.filter((s) => s !== sub);
+    onUpdateFilter({
+      subtypes: next,
+      ...(next.length === 0 ? { subtypeMatchMode: 'or' } : {}),
+    });
   };
+
+  const subtypeMatchMode: SubtypeMatchMode = filter.subtypeMatchMode ?? 'or';
 
   const canPair = commanders.length === 1 && canHaveSecondCommander(commanders[0]!);
   const commanderIdentity = getCombinedColorIdentity(commanders);
@@ -733,41 +740,56 @@ export function FilterSidebar({
         </div>
 
         {/* Subtype autocomplete */}
-        <div className="relative">
-          <input
-            type="text"
-            value={subtypeInput}
-            onFocus={() => setSubtypeFocused(true)}
-            onBlur={() => setTimeout(() => setSubtypeFocused(false), 150)}
-            onChange={(e) => setSubtypeInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                addSubtype(subtypeInput);
-              }
-            }}
-            placeholder="Add tribe / subtype (Elf, Dragon, Aura...)"
-            className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-amber-400"
-          />
+        <SubtypeAutocomplete
+          availableSubtypes={availableSubtypes}
+          selectedSubtypes={filter.subtypes}
+          onAddSubtype={addSubtype}
+        />
 
-          {subtypeFocused && subtypeSuggestions.length > 0 && (
-            <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-40 overflow-y-auto rounded-lg border border-slate-700 bg-slate-900 p-1 shadow-xl">
-              {subtypeSuggestions.map((sub) => (
-                <button
-                  key={sub}
-                  type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    addSubtype(sub);
-                  }}
-                  className="block w-full rounded px-2 py-1 text-left text-xs text-slate-200 hover:bg-slate-800"
-                >
-                  {sub}
-                </button>
-              ))}
+        {filter.subtypes.length >= 2 && (
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <span className="text-[11px] text-slate-400">Match</span>
+            <div
+              role="group"
+              aria-label="Subtype match mode"
+              data-testid="subtype-match-mode-toggle"
+              className="inline-flex rounded-md border border-slate-800 bg-slate-950 p-0.5 text-[10px]"
+            >
+              {(
+                [
+                  {
+                    id: 'or',
+                    label: 'Any',
+                    title: 'Match cards with at least one selected subtype (OR)',
+                  },
+                  {
+                    id: 'and',
+                    label: 'All',
+                    title: 'Match cards that have every selected subtype (AND)',
+                  },
+                ] as const
+              ).map((opt) => {
+                const active = subtypeMatchMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={active}
+                    title={opt.title}
+                    onClick={() => onUpdateFilter({ subtypeMatchMode: opt.id })}
+                    className={`rounded px-2 py-0.5 font-medium transition ${
+                      active
+                        ? 'bg-amber-500/20 font-semibold text-amber-200'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
             </div>
-          )}
-        </div>
+          </div>
+        )}
 
         {filter.subtypes.length > 0 && (
           <div className="flex flex-wrap gap-1">
@@ -788,6 +810,14 @@ export function FilterSidebar({
               </span>
             ))}
           </div>
+        )}
+
+        {filter.subtypes.length >= 2 && subtypeMatchMode === 'and' && (
+          <p className="text-[10px] text-slate-400">
+            {filter.subtypes.length === 2
+              ? `Must have both ${filter.subtypes[0]} and ${filter.subtypes[1]}`
+              : `Must have all ${filter.subtypes.length} selected subtypes`}
+          </p>
         )}
       </section>
 

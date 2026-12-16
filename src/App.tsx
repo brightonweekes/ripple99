@@ -129,6 +129,7 @@ export function hasCloudUrlIntent(search: string): boolean {
 export function App() {
   const {
     syncStatus,
+    availableSubtypes,
     filter,
     searchResult,
     isSearching,
@@ -1448,6 +1449,7 @@ export function App() {
         <div className="mx-auto flex max-w-[2400px] items-start gap-5 px-4 pb-4 pt-0 2xl:px-6">
           <FilterSidebar
             filter={filter}
+            availableSubtypes={availableSubtypes}
             commanders={deck.commanders}
             collections={collectionsState.collections}
             mobileOpen={mobileFiltersOpen}

@@ -8,6 +8,7 @@ import type {
 } from './card.js';
 
 export type ColorMatchMode = 'identity-lock' | 'exact' | 'include' | 'at-most';
+export type SubtypeMatchMode = 'or' | 'and';
 export type CmcOperator = '=' | '<=' | '>=' | '<' | '>';
 export type RippleMode = 'all' | 'enablers' | 'payoffs' | 'hidden-gems';
 export type CollectionFilterMode = 'off' | 'in' | 'not-in';
@@ -45,6 +46,7 @@ export interface SearchFilter {
   cmcOperator: CmcOperator;
   cardTypes: string[];
   subtypes: string[];
+  subtypeMatchMode?: SubtypeMatchMode;
   rarities: CardRarity[];
   roles: FunctionalRole[];
   themes: string[];
@@ -78,6 +80,7 @@ export const DEFAULT_SEARCH_FILTER: SearchFilter = {
   cmcOperator: '<=',
   cardTypes: [],
   subtypes: [],
+  subtypeMatchMode: 'or',
   rarities: [],
   roles: [],
   themes: [],
@@ -243,6 +246,7 @@ export type WorkerRequestMessage =
 
 export type WorkerResponseMessage =
   | { type: 'SYNC_STATUS'; payload: SyncStatusPayload }
+  | { type: 'CATALOG_SUBTYPES'; subtypes: string[] }
   | { type: 'SEARCH_RESULT'; payload: SearchResponsePayload }
   | { type: 'SEARCH_CHUNK_RESULT'; payload: SearchChunkResponsePayload }
   | { type: 'ONEOFF_SEARCH_RESULT'; payload: SearchResponsePayload }

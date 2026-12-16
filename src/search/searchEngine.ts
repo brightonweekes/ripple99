@@ -45,6 +45,7 @@ import {
   type RippleMatcher,
   type RippleSearchContext,
 } from './rippleEngine.js';
+import { extractCatalogSubtypes, matchesSubtypeToken } from './subtypeAutocomplete.js';
 
 const ROLE_BIT: Record<FunctionalRole, number> = Object.fromEntries(
   FUNCTIONAL_ROLES.map((role, index) => [role, 1 << index]),
@@ -636,6 +637,7 @@ function buildFilterCacheKey(filter: SearchFilter): string {
     cmcOperator: filter.cmcOperator,
     cardTypes: filter.cardTypes,
     subtypes: filter.subtypes,
+    subtypeMatchMode: filter.subtypeMatchMode ?? 'or',
     rarities: filter.rarities,
     roles: filter.roles,
     themes: filter.themes,
@@ -687,6 +689,7 @@ export class CardSearchEngine {
   private allOwnedMask: Uint8Array | null = null;
   private catalogCache: CachedCatalogSearch | null = null;
   private activeCollectionScratch: Uint8Array | null = null;
+  private availableSubtypes: readonly string[] | null = null;
 
   constructor(cards: readonly CompactCard[]) {
     const len = cards.length;
@@ -825,6 +828,17 @@ export class CardSearchEngine {
 
   get totalCount(): number {
     return this.cards.length;
+  }
+
+  /**
+   * Lazily extracts and caches all unique subtypes across the loaded catalog (A-to-Z).
+   * Computed on demand so initial CardSearchEngine construction pays 0 ms overhead.
+   */
+  getAvailableSubtypes(): readonly string[] {
+    if (this.availableSubtypes === null) {
+      this.availableSubtypes = extractCatalogSubtypes(this.cards);
+    }
+    return this.availableSubtypes;
   }
 
   /**
@@ -1426,6 +1440,7 @@ export class CardSearchEngine {
       filter.subtypes.length > 0
         ? filter.subtypes.map((s) => s.trim().toLowerCase()).filter(Boolean)
         : [];
+    const matchAllSubtypes = (filter.subtypeMatchMode ?? 'or') === 'and';
 
     const queryTokens = filter.query ? parseSearchQuery(filter.query) : [];
     const hasThemeQuery = filter.themeQuery.trim().length > 0;
@@ -1602,17 +1617,28 @@ export class CardSearchEngine {
       const themeMaskHi = themeMaskHis[i]!;
       const cardExtraThemes = extraThemesByIndex !== null ? (extraThemesByIndex.get(i) ?? null) : null;
 
-      // 3. Subtype filter (OR semantics across selected subtypes)
+      // 3. Subtype filter (OR or AND semantics across selected subtypes, whole-token boundaries)
       if (wantedSubtypes.length > 0) {
         const subtypesLower = subtypesLowers[i]!;
-        let anySubtypeMatch = false;
-        for (const sub of wantedSubtypes) {
-          if (subtypesLower.includes(sub)) {
-            anySubtypeMatch = true;
-            break;
+        if (matchAllSubtypes) {
+          let allSubtypesMatch = true;
+          for (let s = 0; s < wantedSubtypes.length; s++) {
+            if (!matchesSubtypeToken(subtypesLower, wantedSubtypes[s]!)) {
+              allSubtypesMatch = false;
+              break;
+            }
           }
+          if (!allSubtypesMatch) continue;
+        } else {
+          let anySubtypeMatch = false;
+          for (let s = 0; s < wantedSubtypes.length; s++) {
+            if (matchesSubtypeToken(subtypesLower, wantedSubtypes[s]!)) {
+              anySubtypeMatch = true;
+              break;
+            }
+          }
+          if (!anySubtypeMatch) continue;
         }
-        if (!anySubtypeMatch) continue;
       }
 
       // 4. Text query tokens (AND across tokens, OR across name/type/oracle)

@@ -189,8 +189,21 @@ export function ActiveFilterBar({
     chips.push({
       key: `sub-${sub}`,
       label: `Subtype: ${sub}`,
-      onRemove: () =>
-        onUpdateFilter({ subtypes: filter.subtypes.filter((s) => s !== sub) }),
+      onRemove: () => {
+        const nextSubtypes = filter.subtypes.filter((s) => s !== sub);
+        onUpdateFilter({
+          subtypes: nextSubtypes,
+          ...(nextSubtypes.length === 0 ? { subtypeMatchMode: 'or' } : {}),
+        });
+      },
+    });
+  }
+
+  if ((filter.subtypeMatchMode ?? 'or') === 'and' && filter.subtypes.length >= 2) {
+    chips.push({
+      key: 'subtypeMatchMode',
+      label: 'Subtypes: All',
+      onRemove: () => onUpdateFilter({ subtypeMatchMode: 'or' }),
     });
   }
 

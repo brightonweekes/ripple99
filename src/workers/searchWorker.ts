@@ -198,6 +198,11 @@ export class SearchWorkerController {
             : nextEngine.search(initialSearch.filter, initialSearch.requestId),
       });
 
+      this.post({
+        type: 'CATALOG_SUBTYPES',
+        subtypes: [...nextEngine.getAvailableSubtypes()],
+      });
+
       const oneOffsToRun = this.pendingOneOffSearches;
       this.pendingOneOffSearches = [];
       for (const req of oneOffsToRun) {
