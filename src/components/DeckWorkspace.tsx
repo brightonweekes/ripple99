@@ -438,6 +438,36 @@ export function DeckWorkspace({
     );
   }, [basicDraftCounts, basicLandCards, currentBasicCounts]);
 
+  const candidateBasicColors = useMemo(
+    () => (deck.commanders.length > 0 ? combinedColorIdentity : BASIC_LAND_COLORS),
+    [combinedColorIdentity, deck.commanders.length],
+  );
+  const draftCandidateBasicTotal = useMemo(
+    () => candidateBasicColors.reduce((sum, c) => sum + basicDraftCounts[c], 0),
+    [basicDraftCounts, candidateBasicColors],
+  );
+
+  const rebalancedDraftCounts = useMemo(() => {
+    if (!editingBasics || basicTargetSummary.slotsTo100 > 0 || draftCandidateBasicTotal <= 0) {
+      return null;
+    }
+    return computeBasicLandRecommendation(deck, analytics, {
+      targetTotalBasics: draftCandidateBasicTotal,
+      mode: 'rebalance',
+    }).counts;
+  }, [
+    analytics,
+    basicTargetSummary.slotsTo100,
+    deck,
+    draftCandidateBasicTotal,
+    editingBasics,
+  ]);
+
+  const canRebalanceExistingBasics = useMemo(() => {
+    if (!rebalancedDraftCounts) return false;
+    return BASIC_LAND_COLORS.some((c) => rebalancedDraftCounts[c] !== basicDraftCounts[c]);
+  }, [basicDraftCounts, rebalancedDraftCounts]);
+
   const openBasicsPlanner = () => {
     const rec = computeBasicLandRecommendation(deck, analytics, { mode: 'fill' });
     setBasicDraftCounts(rec.counts);
@@ -454,23 +484,9 @@ export function DeckWorkspace({
     setBasicInputDrafts({});
   };
 
-  const autoBalanceBasics = () => {
-    const candidateColors =
-      deck.commanders.length > 0 ? combinedColorIdentity : BASIC_LAND_COLORS;
-    const draftCandidateTotal = candidateColors.reduce(
-      (sum, c) => sum + basicDraftCounts[c],
-      0,
-    );
-    if (draftCandidateTotal > 0) {
-      const rec = computeBasicLandRecommendation(deck, analytics, {
-        targetTotalBasics: draftCandidateTotal,
-        mode: 'rebalance',
-      });
-      setBasicDraftCounts(rec.counts);
-    } else {
-      const rec = computeBasicLandRecommendation(deck, analytics, { mode: 'fill' });
-      setBasicDraftCounts(rec.counts);
-    }
+  const rebalanceBasics = () => {
+    if (!rebalancedDraftCounts || !canRebalanceExistingBasics) return;
+    setBasicDraftCounts(rebalancedDraftCounts);
     setBasicInputDrafts({});
   };
 
@@ -962,27 +978,16 @@ export function DeckWorkspace({
             </h2>
 
             {editingBasics ? (
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={autoBalanceBasics}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-amber-400/50 hover:text-amber-200"
-                  title="Auto-calculate optimal basic land ratio for this deck"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                  Auto
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingBasics(false);
-                    setBasicInputDrafts({});
-                  }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-slate-500 hover:text-slate-100"
-                >
-                  Cancel
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingBasics(false);
+                  setBasicInputDrafts({});
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-slate-500 hover:text-slate-100"
+              >
+                Cancel
+              </button>
             ) : (
               <div className="flex items-center gap-2">
                 <span className="text-[11px] text-slate-400">
@@ -992,29 +997,12 @@ export function DeckWorkspace({
                   <button
                     type="button"
                     onClick={openBasicsPlanner}
-                    className={
-                      basicTargetSummary.slotsTo100 > 0
-                        ? 'inline-flex items-center gap-1 rounded-lg bg-amber-500/20 px-2 py-1 text-[11px] font-semibold text-amber-200 ring-1 ring-amber-400/40 transition hover:bg-amber-500/30'
-                        : 'inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-950/80 px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-amber-400/50 hover:text-amber-200'
-                    }
-                    aria-label={
-                      basicTargetSummary.slotsTo100 > 0
-                        ? 'Fill basic lands'
-                        : 'Edit basic lands'
-                    }
-                    title="Auto-fill and fine-tune basic lands"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-950/80 px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-amber-400/50 hover:text-amber-200"
+                    aria-label="Edit basic lands"
+                    title="Fill and fine-tune basic lands"
                   >
-                    {basicTargetSummary.slotsTo100 > 0 ? (
-                      <>
-                        <Plus className="h-3 w-3" />
-                        Fill Basics
-                      </>
-                    ) : (
-                      <>
-                        <SlidersHorizontal className="h-3 w-3" />
-                        Basics
-                      </>
-                    )}
+                    <SlidersHorizontal className="h-3 w-3" />
+                    Edit
                   </button>
                 )}
               </div>
@@ -1024,43 +1012,57 @@ export function DeckWorkspace({
           {editingBasics && (
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/75 px-2.5 py-2 text-[11px]">
               <div className="flex flex-wrap items-center gap-1.5">
-                {basicTargetSummary.slotsTo100 > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => applyBasicPreset(basicTargetSummary.slotsTo100, 'fill')}
-                    className={`rounded-md px-2 py-0.5 font-medium transition ${
-                      projectedTotalCards === 100
-                        ? 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/40'
-                        : 'border border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500 hover:text-slate-100'
-                    }`}
-                  >
-                    To 100 (+{basicTargetSummary.slotsTo100})
-                  </button>
-                )}
-                {basicTargetSummary.slotsToLandTarget > 0 &&
-                  basicTargetSummary.slotsToLandTarget !== basicTargetSummary.slotsTo100 && (
+                {basicTargetSummary.slotsTo100 > 0 ? (
+                  <>
                     <button
                       type="button"
-                      onClick={() =>
-                        applyBasicPreset(basicTargetSummary.slotsToLandTarget, 'fill')
-                      }
+                      onClick={() => applyBasicPreset(basicTargetSummary.slotsTo100, 'fill')}
+                      title={`Add ${basicTargetSummary.slotsTo100} basic land${basicTargetSummary.slotsTo100 === 1 ? '' : 's'} to reach 100 cards`}
                       className={`rounded-md px-2 py-0.5 font-medium transition ${
-                        projectedLandCount === basicTargetSummary.landTarget &&
-                        projectedTotalCards !== 100
+                        projectedTotalCards === 100
                           ? 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/40'
                           : 'border border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500 hover:text-slate-100'
                       }`}
                     >
-                      To {basicTargetSummary.landTarget} Lands (+
-                      {basicTargetSummary.slotsToLandTarget})
+                      Fill Deck
                     </button>
-                  )}
-                {basicTargetSummary.slotsTo100 === 0 &&
-                  basicTargetSummary.slotsToLandTarget === 0 && (
-                    <span className="text-slate-400">
-                      Adjust counts or tap Auto to rebalance
-                    </span>
-                  )}
+                    {basicTargetSummary.slotsToLandTarget > 0 &&
+                      basicTargetSummary.slotsToLandTarget !== basicTargetSummary.slotsTo100 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            applyBasicPreset(basicTargetSummary.slotsToLandTarget, 'fill')
+                          }
+                          title={`Add ${basicTargetSummary.slotsToLandTarget} basic land${basicTargetSummary.slotsToLandTarget === 1 ? '' : 's'} to reach your ${basicTargetSummary.landTarget}-land target`}
+                          className={`rounded-md px-2 py-0.5 font-medium transition ${
+                            projectedLandCount === basicTargetSummary.landTarget &&
+                            projectedTotalCards !== 100
+                              ? 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/40'
+                              : 'border border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500 hover:text-slate-100'
+                          }`}
+                        >
+                          Fill to Land Target ({basicTargetSummary.landTarget})
+                        </button>
+                      )}
+                  </>
+                ) : draftCandidateBasicTotal > 0 ? (
+                  <button
+                    type="button"
+                    onClick={rebalanceBasics}
+                    disabled={!canRebalanceExistingBasics}
+                    title={
+                      canRebalanceExistingBasics
+                        ? 'Redistribute your existing basic lands to match pip demand without changing deck size'
+                        : 'Basic lands already match your recommended pip ratio'
+                    }
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 font-medium text-slate-200 transition hover:border-amber-400/50 hover:text-amber-200 disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Rebalance Basics
+                  </button>
+                ) : (
+                  <span className="text-slate-400">Adjust basic land counts below</span>
+                )}
               </div>
 
               <span

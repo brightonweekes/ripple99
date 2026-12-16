@@ -587,7 +587,7 @@ describe('DeckWorkspace — Pips vs. Mana Sources Basics Trigger', () => {
     );
   }
 
-  it('shows Fill Basics button inside Pips vs. Mana Sources when deck is under 100 cards', () => {
+  it('shows neutral Edit button inside Pips vs. Mana Sources when deck is under 100 cards', () => {
     const commander = makeCard({
       id: 'cmd-ur',
       name: 'Izzet Leader',
@@ -599,11 +599,12 @@ describe('DeckWorkspace — Pips vs. Mana Sources Basics Trigger', () => {
     });
     const html = renderWorkspaceHtml(makeDraft({ commanders: [commander] }));
     expect(html).toContain('Pips vs. Mana Sources');
-    expect(html).toContain('Fill Basics');
+    expect(html).toContain('Edit basic lands');
+    expect(html).not.toContain('Fill Basics');
     expect(html).not.toContain('Wastes');
   });
 
-  it('shows compact Basics button when deck is already at 100 cards', () => {
+  it('shows the same Edit button when deck is already at 100 cards', () => {
     const commander = makeCard({
       id: 'cmd-r',
       name: 'Krenko',
