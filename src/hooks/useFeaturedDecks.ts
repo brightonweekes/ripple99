@@ -12,8 +12,8 @@ import type { CompactCard } from '../types/card.js';
 import type { CloudDeckRecord } from '../types/cloud.js';
 import type { FeaturedDeckRecord } from '../types/featuredDeck.js';
 
-export const INITIAL_VISIBLE_FEATURED_DECKS = 12;
-export const SHOW_MORE_STEP = 12;
+export const INITIAL_VISIBLE_FEATURED_DECKS = 24;
+export const SHOW_MORE_STEP = 24;
 
 export interface UseFeaturedDecksOptions {
   syncReady: boolean;

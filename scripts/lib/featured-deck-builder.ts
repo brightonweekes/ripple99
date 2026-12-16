@@ -158,7 +158,7 @@ export function curateFeaturedDecksFeed(
   validatedDecks: readonly FeaturedDeckRecord[],
   options: CurateFeaturedDecksOptions = {},
 ): FeaturedDecksFeed {
-  const targetPoolSize = options.targetPoolSize ?? 54;
+  const targetPoolSize = options.targetPoolSize ?? 96;
   const maxPerCommander = options.maxPerCommander ?? 2;
   const generatedAt = options.generatedAt ?? new Date().toISOString();
 

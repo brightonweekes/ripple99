@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { formatRippleThemeLabel } from '../search/rippleEngine.js';
 import { deriveArtCropImageUrl, type CompactCard } from '../types/card.js';
 import {
@@ -37,6 +38,11 @@ function formatDeckPrice(priceUsd: number | null): string {
   return `~$${Math.round(priceUsd).toLocaleString()}`;
 }
 
+const ART_MASK_STYLE: CSSProperties = {
+  maskImage: 'linear-gradient(to bottom, black 40%, transparent 92%)',
+  WebkitMaskImage: 'linear-gradient(to bottom, black 40%, transparent 92%)',
+};
+
 export interface FeaturedDeckCardProps {
   deck: FeaturedDeckRecord;
   commanders: readonly CompactCard[];
@@ -69,25 +75,30 @@ export function FeaturedDeckCard({ deck, commanders, onSelect }: FeaturedDeckCar
       type="button"
       onClick={() => onSelect(deck)}
       data-testid={`featured-deck-card-${deck.id}`}
-      className="group flex flex-col overflow-hidden rounded-2xl border border-slate-800/90 bg-slate-900/75 text-left transition duration-200 hover:-translate-y-0.5 hover:border-slate-700 hover:bg-slate-900 hover:shadow-2xl hover:shadow-slate-950/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70"
+      className="group flex flex-col overflow-hidden rounded-2xl border border-slate-800/90 bg-slate-900/75 text-left transition-[transform,background-color,border-color,box-shadow] duration-200 hover:-translate-y-0.5 hover:border-slate-700 hover:bg-slate-900 hover:shadow-2xl hover:shadow-slate-950/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70"
     >
       {/* Commander Art-Crop Header */}
-      <div className="relative h-40 w-full overflow-hidden bg-slate-950">
+      <div className="relative h-40 w-full overflow-hidden">
         {leadArtUrl ? (
-          <img
-            src={leadArtUrl}
-            alt={commanderLabel}
-            loading="lazy"
-            className="h-full w-full object-cover object-top transition duration-500 group-hover:scale-[1.04]"
-          />
+          <div
+            style={ART_MASK_STYLE}
+            className="pointer-events-none absolute inset-0 overflow-hidden"
+          >
+            <img
+              src={leadArtUrl}
+              alt={commanderLabel}
+              loading="lazy"
+              className="h-full w-full object-cover object-top will-change-transform transition-transform duration-500 group-hover:scale-[1.04]"
+            />
+          </div>
         ) : (
-          <div className="h-full w-full bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950" />
+          <div className="h-full w-full bg-gradient-to-br from-slate-800 via-slate-900 to-transparent" />
         )}
 
-        {/* Smooth Scrim */}
+        {/* Top-only subtle scrim for badge legibility over bright card art */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-900 via-slate-900/25 to-slate-950/30"
+          className="pointer-events-none absolute inset-x-0 top-0 h-14 bg-gradient-to-b from-slate-950/35 to-transparent"
         />
 
         {/* Subtle Plain-English Badges (Max 2) */}

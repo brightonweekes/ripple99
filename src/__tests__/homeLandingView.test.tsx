@@ -137,7 +137,7 @@ describe('Overhauled Home Tab & Deck Discovery', () => {
 
     expect(selectLastEditedDeck([untouchedRecord], emptyDraft)).toBeNull();
 
-    const decks = Array.from({ length: 15 }, (_, i) => makeFeaturedDeck(i + 1));
+    const decks = Array.from({ length: 28 }, (_, i) => makeFeaturedDeck(i + 1));
     const html = renderToStaticMarkup(
       <HomeLandingView
         deck={emptyDraft}
@@ -168,10 +168,10 @@ describe('Overhauled Home Tab & Deck Discovery', () => {
     // No resume card for new users
     expect(html).not.toContain('Pick up where you left off');
 
-    // Pure trending grid shows first 12 cards + Show More + Shuffle
+    // Pure trending grid shows first 24 cards + Show More + Shuffle
     expect(html).toContain('Featured Commander List 1');
-    expect(html).toContain('Featured Commander List 12');
-    expect(html).not.toContain('Featured Commander List 13');
+    expect(html).toContain('Featured Commander List 24');
+    expect(html).not.toContain('Featured Commander List 25');
     expect(html).toContain('Show More Decks');
     expect(html).toContain('Shuffle');
   });

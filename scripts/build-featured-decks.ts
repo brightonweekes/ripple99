@@ -85,20 +85,37 @@ async function main() {
     `✅ Validated ${freshlyValidated.length} fresh decks (${rejectedCount} filtered by 100-card legality & health gates).`,
   );
 
-  // Preserve valid previously published decks from any source that returned 0 decks today
+  const TARGET_POOL_SIZE = 96;
+
+  // Preserve previously published valid decks as backfill if any source hiccupped or fresh count < 96
   const existingDecks = loadExistingFeed();
+  const freshIds = new Set(freshlyValidated.map((d) => d.id));
   const activeSources = new Set(freshlyValidated.map((d) => d.source));
-  const preservedFallbacks = existingDecks.filter((d) => !activeSources.has(d.source));
+  const missingSourceFallbacks = existingDecks.filter(
+    (d) => !activeSources.has(d.source) && !freshIds.has(d.id),
+  );
 
-  const combined = [...freshlyValidated, ...preservedFallbacks];
-  if (combined.length === 0) {
-    throw new Error('No valid featured decks could be produced from any source or cache.');
-  }
-
-  const feed = curateFeaturedDecksFeed(combined, {
-    targetPoolSize: 54,
+  let combined = [...freshlyValidated, ...missingSourceFallbacks];
+  let feed = curateFeaturedDecksFeed(combined, {
+    targetPoolSize: TARGET_POOL_SIZE,
     maxPerCommander: 2,
   });
+
+  if (feed.decks.length < TARGET_POOL_SIZE && existingDecks.length > 0) {
+    const usedIds = new Set(combined.map((d) => d.id));
+    const backfill = existingDecks.filter((d) => !usedIds.has(d.id));
+    if (backfill.length > 0) {
+      combined = [...combined, ...backfill];
+      feed = curateFeaturedDecksFeed(combined, {
+        targetPoolSize: TARGET_POOL_SIZE,
+        maxPerCommander: 2,
+      });
+    }
+  }
+
+  if (feed.decks.length === 0) {
+    throw new Error('No valid featured decks could be produced from any source or cache.');
+  }
 
   mkdirSync(dirname(OUTPUT_PATH), { recursive: true });
   const serialized = JSON.stringify(feed);

@@ -7,7 +7,7 @@ import {
   Loader2,
   X,
 } from 'lucide-react';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
 import { computeDeckAnalytics } from '../deck/deckAnalytics.js';
 import { exportDeckToText } from '../deck/deckSerializer.js';
 import { formatRippleThemeLabel } from '../search/rippleEngine.js';
@@ -111,6 +111,11 @@ function formatUsd(priceUsd: number | null): string {
   if (typeof priceUsd !== 'number' || !Number.isFinite(priceUsd)) return '—';
   return `$${priceUsd.toFixed(2)}`;
 }
+
+const MODAL_ART_MASK_STYLE: CSSProperties = {
+  maskImage: 'linear-gradient(to right, transparent 0%, black 28%)',
+  WebkitMaskImage: 'linear-gradient(to right, transparent 0%, black 28%)',
+};
 
 export interface FeaturedDeckModalProps {
   deck: FeaturedDeckRecord | null;
@@ -293,22 +298,27 @@ export function FeaturedDeckModal({
         onClick={(e) => e.stopPropagation()}
         className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl"
       >
-        {/* Hero Commander Art Banner */}
-        <div className="relative shrink-0 overflow-hidden border-b border-slate-800 bg-slate-950">
+        {/* Hero Commander Art Banner (matches FeaturedDeckCard h-40 + ~400px framing) */}
+        <div className="relative flex min-h-40 shrink-0 items-center overflow-hidden border-b border-slate-800 bg-slate-950">
           {artCropUrl && (
-            <img
-              src={artCropUrl}
-              alt=""
+            <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 h-full w-full object-cover object-top opacity-30"
-            />
+              style={MODAL_ART_MASK_STYLE}
+              className="pointer-events-none absolute inset-y-0 right-0 w-full sm:w-[400px]"
+            >
+              <img
+                src={artCropUrl}
+                alt=""
+                className="h-full w-full object-cover object-top opacity-40"
+              />
+            </div>
           )}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-900 via-slate-900/75 to-slate-950/60"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-900/95 via-slate-900/65 to-slate-950/50"
           />
 
-          <div className="relative flex items-start justify-between gap-4 p-5 sm:p-6">
+          <div className="relative flex w-full items-start justify-between gap-4 p-5 sm:p-6">
             <div className="min-w-0 space-y-2.5">
               <div className="flex flex-wrap items-center gap-2">
                 {deck.badges.slice(0, 2).map((badge) => (

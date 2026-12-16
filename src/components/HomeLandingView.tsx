@@ -141,7 +141,7 @@ export function HomeLandingView({
   return (
     <main
       aria-label="Ripple99 Home"
-      className="relative mx-auto flex w-full max-w-7xl flex-col gap-12 px-4 pb-16 pt-10 sm:gap-16 sm:px-6 sm:pt-16"
+      className="relative mx-auto flex w-full max-w-[1600px] flex-col gap-12 px-4 pb-16 pt-10 sm:gap-16 sm:px-6 sm:pt-16"
     >
       {/* Subtle Ambient Glow */}
       <div
@@ -236,9 +236,9 @@ export function HomeLandingView({
         {isLoading && visibleDecks.length === 0 ? (
           <div
             aria-label="Loading featured decks"
-            className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3"
+            className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4"
           >
-            {Array.from({ length: 6 }).map((_, idx) => (
+            {Array.from({ length: 8 }).map((_, idx) => (
               <div
                 key={idx}
                 className="overflow-hidden rounded-2xl border border-slate-800/80 bg-slate-900/60"
@@ -267,7 +267,7 @@ export function HomeLandingView({
           <>
             <div
               data-testid="featured-decks-grid"
-              className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3"
+              className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4"
             >
               {visibleDecks.map((featuredDeck) => {
                 const commanders = featuredDeck.commanderIds

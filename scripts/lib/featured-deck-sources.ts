@@ -28,7 +28,7 @@ export interface SourceFetchOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
-const DEFAULT_PACE_MS = 180;
+const DEFAULT_PACE_MS = 220;
 const USER_AGENT = 'Ripple99/1.0 (+https://ripple99.pages.dev)';
 
 function sleep(ms: number): Promise<void> {
@@ -200,10 +200,14 @@ export async function fetchArchidektCandidates(
 
   // Combine recently updated creative brews, popular lists, budget brews, and cEDH/high-power lists
   const searchUrls = [
-    'https://archidekt.com/api/decks/v3/?formats=3&orderBy=-updatedAt&pageSize=28&page=1',
-    'https://archidekt.com/api/decks/v3/?formats=3&orderBy=-viewCount&pageSize=28&page=1',
-    'https://archidekt.com/api/decks/v3/?formats=3&name=budget&orderBy=-viewCount&pageSize=20&page=1',
-    'https://archidekt.com/api/decks/v3/?formats=3&name=cEDH&orderBy=-viewCount&pageSize=24&page=1',
+    'https://archidekt.com/api/decks/v3/?formats=3&orderBy=-updatedAt&pageSize=35&page=1',
+    'https://archidekt.com/api/decks/v3/?formats=3&orderBy=-updatedAt&pageSize=35&page=2',
+    'https://archidekt.com/api/decks/v3/?formats=3&orderBy=-updatedAt&pageSize=35&page=3',
+    'https://archidekt.com/api/decks/v3/?formats=3&orderBy=-viewCount&pageSize=35&page=1',
+    'https://archidekt.com/api/decks/v3/?formats=3&orderBy=-viewCount&pageSize=35&page=2',
+    'https://archidekt.com/api/decks/v3/?formats=3&orderBy=-viewCount&pageSize=35&page=3',
+    'https://archidekt.com/api/decks/v3/?formats=3&name=budget&orderBy=-viewCount&pageSize=30&page=1',
+    'https://archidekt.com/api/decks/v3/?formats=3&name=cEDH&orderBy=-viewCount&pageSize=30&page=1',
   ];
 
   const candidateIds = new Set<number>();
@@ -235,7 +239,7 @@ export async function fetchArchidektCandidates(
     await sleep(paceMs);
   }
 
-  const idsToFetch = Array.from(candidateIds).slice(0, 64);
+  const idsToFetch = Array.from(candidateIds).slice(0, 180);
   const candidates: RawFeaturedDeckCandidate[] = [];
 
   for (const deckId of idsToFetch) {
@@ -490,7 +494,7 @@ export async function fetchMtgJsonPreconCandidates(
           !d.name.toLowerCase().includes("collector's edition"),
       )
       .sort((a, b) => (b.releaseDate ?? '').localeCompare(a.releaseDate ?? ''))
-      .slice(0, 16);
+      .slice(0, 36);
 
     const candidates: RawFeaturedDeckCandidate[] = [];
 
