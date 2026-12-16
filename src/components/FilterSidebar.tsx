@@ -4,7 +4,6 @@ import {
   ChevronRight,
   Crown,
   RotateCcw,
-  Tag,
   Users,
   Waves,
   X,
@@ -444,7 +443,6 @@ export function FilterSidebar({
           className="flex w-full items-center justify-between rounded-lg border border-slate-800 bg-slate-950/50 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 hover:border-slate-700 hover:text-white"
         >
           <span className="flex items-center gap-1.5">
-            <Tag className="h-3 w-3 text-violet-400" />
             Browse All Mechanics
             {filter.themes.length > 0 && (
               <span className="rounded bg-violet-500/25 px-1.5 text-[10px] text-violet-200">
