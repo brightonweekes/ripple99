@@ -1,10 +1,12 @@
-import type {
-  CardFace,
-  CardRarity,
-  CompactCard,
-  ManaColor,
-  PartnerCategory,
-  ScryfallRawCard,
+import {
+  MANA_PRODUCED_SYMBOLS,
+  type CardFace,
+  type CardRarity,
+  type CompactCard,
+  type ManaColor,
+  type ManaProducedSymbol,
+  type PartnerCategory,
+  type ScryfallRawCard,
 } from '../../src/types/card.js';
 import { computeCardRippleMasks } from '../../src/search/rippleEngine.js';
 import { stripReminderText, tagCard } from './method-a-tagger.js';
@@ -36,6 +38,7 @@ export interface PaperOverride {
 
 const WUBRG_ORDER: readonly ManaColor[] = ['W', 'U', 'B', 'R', 'G'];
 const WUBRG_SET = new Set<string>(WUBRG_ORDER);
+const PRODUCED_MANA_SET = new Set<string>(MANA_PRODUCED_SYMBOLS);
 
 const NUMBER_WORDS: Record<string, number> = {
   one: 1,
@@ -89,6 +92,15 @@ function normalizeManaColors(rawColors?: string[]): ManaColor[] {
     if (WUBRG_SET.has(c)) present.add(c);
   }
   return WUBRG_ORDER.filter((c) => present.has(c));
+}
+
+function normalizeProducedMana(rawProduced?: string[]): ManaProducedSymbol[] {
+  if (!rawProduced || rawProduced.length === 0) return [];
+  const present = new Set<string>();
+  for (const symbol of rawProduced) {
+    if (PRODUCED_MANA_SET.has(symbol)) present.add(symbol);
+  }
+  return MANA_PRODUCED_SYMBOLS.filter((s) => present.has(s));
 }
 
 /**
@@ -377,6 +389,13 @@ export function normalizeCard(
 
   if (artCrop) compact.artCrop = artCrop;
   if (faces) compact.faces = faces;
+  const hasFacePT = Boolean(
+    faces && faces.some((f) => f.power !== undefined || f.toughness !== undefined),
+  );
+  if (!hasFacePT && raw.power !== undefined) compact.power = raw.power;
+  if (!hasFacePT && raw.toughness !== undefined) compact.toughness = raw.toughness;
+  const producedMana = normalizeProducedMana(raw.produced_mana);
+  if (producedMana.length > 0) compact.producedMana = producedMana;
   if (eligibility.partnerType) compact.partnerType = eligibility.partnerType;
   if (eligibility.partnerWithName) compact.partnerWithName = eligibility.partnerWithName;
   if (maxCopies !== undefined) compact.maxCopies = maxCopies;

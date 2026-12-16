@@ -28,6 +28,17 @@ import {
 } from '../types/search.js';
 import { ALL_OWNED_COLLECTION_ID } from '../types/collection.js';
 import {
+  buildPowerToughnessIndex,
+  computeCardSupertypeLayoutMask,
+  encodeProducedManaMask,
+  encodeProducedManaMaskFromCard,
+  encodeSupertypeLayoutMask,
+  extractCatalogKeywords,
+  faceMatchesPowerToughness,
+  resolveSortableStat,
+  type PowerToughnessIndex,
+} from './advancedFilters.js';
+import {
   buildBudgetSwapIndex,
   findBudgetSwapsForTargets,
   type BudgetSwapIndex,
@@ -515,6 +526,17 @@ function compareNullablePrice(pa: number | null, pb: number | null, desc: boolea
   return 0;
 }
 
+function compareNullableStat(sa: number, sb: number, desc: boolean): number {
+  const aValid = !Number.isNaN(sa);
+  const bValid = !Number.isNaN(sb);
+  if (aValid && bValid) {
+    return desc ? sb - sa : sa - sb;
+  }
+  if (aValid) return -1;
+  if (bValid) return 1;
+  return 0;
+}
+
 function compareCardIndices(
   idxA: number,
   idxB: number,
@@ -523,6 +545,7 @@ function compareCardIndices(
   hasThemeScores: boolean,
   sortBy: SearchFilter['sortBy'],
   sortDirection: SortDirection,
+  ptIndex: PowerToughnessIndex | null,
 ): number {
   const cardA = cards[idxA]!;
   const cardB = cards[idxB]!;
@@ -548,6 +571,26 @@ function compareCardIndices(
     case 'price':
       cmp = compareNullablePrice(cardA.priceUsd, cardB.priceUsd, desc) || compareEdhrec(cardA, cardB);
       break;
+    case 'power': {
+      const pa = ptIndex
+        ? resolveSortableStat(ptIndex.face0Power[idxA]!, ptIndex.face1Power[idxA]!)
+        : Number.NaN;
+      const pb = ptIndex
+        ? resolveSortableStat(ptIndex.face0Power[idxB]!, ptIndex.face1Power[idxB]!)
+        : Number.NaN;
+      cmp = compareNullableStat(pa, pb, desc) || compareEdhrec(cardA, cardB);
+      break;
+    }
+    case 'toughness': {
+      const ta = ptIndex
+        ? resolveSortableStat(ptIndex.face0Toughness[idxA]!, ptIndex.face1Toughness[idxA]!)
+        : Number.NaN;
+      const tb = ptIndex
+        ? resolveSortableStat(ptIndex.face0Toughness[idxB]!, ptIndex.face1Toughness[idxB]!)
+        : Number.NaN;
+      cmp = compareNullableStat(ta, tb, desc) || compareEdhrec(cardA, cardB);
+      break;
+    }
     case 'name':
       cmp = cardA.name < cardB.name ? -1 : cardA.name > cardB.name ? 1 : 0;
       if (desc) cmp = -cmp;
@@ -651,6 +694,14 @@ function buildFilterCacheKey(filter: SearchFilter): string {
     maxPriceUsd: filter.maxPriceUsd,
     collectionFilterMode: filter.collectionFilterMode ?? 'off',
     collectionIds: filter.collectionIds ?? [],
+    powerMin: filter.powerMin ?? null,
+    powerMax: filter.powerMax ?? null,
+    toughnessMin: filter.toughnessMin ?? null,
+    toughnessMax: filter.toughnessMax ?? null,
+    keywords: filter.keywords ?? [],
+    keywordMatchMode: filter.keywordMatchMode ?? 'or',
+    producedMana: filter.producedMana ?? [],
+    supertypeLayouts: filter.supertypeLayouts ?? [],
     sortBy: filter.sortBy,
     sortDirection: resolveSortDirection(filter.sortBy, filter.sortDirection),
   });
@@ -681,6 +732,10 @@ export class CardSearchEngine {
   private frontFaceByName: Map<string, CompactCard> | null = null;
   private rippleIndex: RippleIndex | null = null;
   private rarityMasks: Uint8Array | null = null;
+  private ptIndex: PowerToughnessIndex | null = null;
+  private producedManaMasks: Uint8Array | null = null;
+  private supertypeLayoutMasks: Uint8Array | null = null;
+  private keywordsLowerByIndex: (readonly string[] | null)[] | null = null;
   private budgetSwapIndex: BudgetSwapIndex | null = null;
   private cardIdxById: Map<string, number> | null = null;
   private cardIdxByOracleId: Map<string, number> | null = null;
@@ -690,6 +745,7 @@ export class CardSearchEngine {
   private catalogCache: CachedCatalogSearch | null = null;
   private activeCollectionScratch: Uint8Array | null = null;
   private availableSubtypes: readonly string[] | null = null;
+  private availableKeywords: readonly string[] | null = null;
 
   constructor(cards: readonly CompactCard[]) {
     const len = cards.length;
@@ -839,6 +895,77 @@ export class CardSearchEngine {
       this.availableSubtypes = extractCatalogSubtypes(this.cards);
     }
     return this.availableSubtypes;
+  }
+
+  /**
+   * Lazily extracts and caches all unique keywords across the loaded catalog (A-to-Z).
+   * Computed on demand so initial CardSearchEngine construction pays 0 ms overhead.
+   */
+  getAvailableKeywords(): readonly string[] {
+    if (this.availableKeywords === null) {
+      this.availableKeywords = extractCatalogKeywords(this.cards);
+    }
+    return this.availableKeywords;
+  }
+
+  private ensurePowerToughnessIndex(): PowerToughnessIndex {
+    if (!this.ptIndex) {
+      this.ptIndex = buildPowerToughnessIndex(
+        this.cards as readonly (CompactCard & Partial<SerializedCompactCard>)[],
+      );
+    }
+    return this.ptIndex;
+  }
+
+  private ensureProducedManaMasks(): Uint8Array {
+    if (this.producedManaMasks) return this.producedManaMasks;
+    const cards = this.cards as readonly (CompactCard & Partial<SerializedCompactCard>)[];
+    const len = cards.length;
+    const masks = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      masks[i] = encodeProducedManaMaskFromCard(cards[i]!);
+    }
+    this.producedManaMasks = masks;
+    return masks;
+  }
+
+  private ensureSupertypeLayoutMasks(): Uint8Array {
+    if (this.supertypeLayoutMasks) return this.supertypeLayoutMasks;
+    const cards = this.cards;
+    const typeLineLowers = this.typeLineLowers;
+    const subtypesLowers = this.subtypesLowers;
+    const len = cards.length;
+    const masks = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      masks[i] = computeCardSupertypeLayoutMask(
+        cards[i]!.layout,
+        typeLineLowers[i]!,
+        subtypesLowers[i]!,
+      );
+    }
+    this.supertypeLayoutMasks = masks;
+    return masks;
+  }
+
+  private ensureKeywordsLowerIndex(): (readonly string[] | null)[] {
+    if (this.keywordsLowerByIndex) return this.keywordsLowerByIndex;
+    const cards = this.cards;
+    const len = cards.length;
+    const index = new Array<readonly string[] | null>(len);
+    for (let i = 0; i < len; i++) {
+      const kws = cards[i]!.keywords;
+      if (!kws || kws.length === 0) {
+        index[i] = null;
+      } else {
+        const lowered = new Array<string>(kws.length);
+        for (let k = 0; k < kws.length; k++) {
+          lowered[k] = kws[k]!.toLowerCase();
+        }
+        index[i] = lowered;
+      }
+    }
+    this.keywordsLowerByIndex = index;
+    return index;
   }
 
   /**
@@ -1238,6 +1365,10 @@ export class CardSearchEngine {
     if (totalMatches === 0 || endIdx <= cache.sortedPrefix) return;
 
     const scores = cache.scoresByCardIndex ?? this.cardScores;
+    const ptIndex =
+      cache.effectiveSortBy === 'power' || cache.effectiveSortBy === 'toughness'
+        ? this.ensurePowerToughnessIndex()
+        : null;
     const cmp = (idxA: number, idxB: number): number =>
       compareCardIndices(
         idxA,
@@ -1247,6 +1378,7 @@ export class CardSearchEngine {
         cache.hasSynergyScores,
         cache.effectiveSortBy,
         cache.effectiveSortDirection,
+        ptIndex,
       );
 
     if (cache.sortedPrefix === 0 && endIdx <= TOP_K_HEAP_LIMIT && totalMatches > endIdx * 4) {
@@ -1442,6 +1574,45 @@ export class CardSearchEngine {
         : [];
     const matchAllSubtypes = (filter.subtypeMatchMode ?? 'or') === 'and';
 
+    const pMin =
+      filter.powerMin !== null && filter.powerMin !== undefined && Number.isFinite(filter.powerMin)
+        ? filter.powerMin
+        : null;
+    const pMax =
+      filter.powerMax !== null && filter.powerMax !== undefined && Number.isFinite(filter.powerMax)
+        ? filter.powerMax
+        : null;
+    const tMin =
+      filter.toughnessMin !== null &&
+      filter.toughnessMin !== undefined &&
+      Number.isFinite(filter.toughnessMin)
+        ? filter.toughnessMin
+        : null;
+    const tMax =
+      filter.toughnessMax !== null &&
+      filter.toughnessMax !== undefined &&
+      Number.isFinite(filter.toughnessMax)
+        ? filter.toughnessMax
+        : null;
+    const hasPtFilter = pMin !== null || pMax !== null || tMin !== null || tMax !== null;
+
+    const wantedProducedManaMask =
+      filter.producedMana && filter.producedMana.length > 0
+        ? encodeProducedManaMask(filter.producedMana)
+        : 0;
+
+    const { supertypeMask: wantedSupertypeMask, layoutMask: wantedLayoutMask } =
+      filter.supertypeLayouts && filter.supertypeLayouts.length > 0
+        ? encodeSupertypeLayoutMask(filter.supertypeLayouts)
+        : { supertypeMask: 0, layoutMask: 0 };
+    const hasSupertypeLayoutFilter = wantedSupertypeMask !== 0 || wantedLayoutMask !== 0;
+
+    const wantedKeywords =
+      filter.keywords && filter.keywords.length > 0
+        ? filter.keywords.map((k) => k.trim().toLowerCase()).filter(Boolean)
+        : [];
+    const matchAllKeywords = (filter.keywordMatchMode ?? 'or') === 'and';
+
     const queryTokens = filter.query ? parseSearchQuery(filter.query) : [];
     const hasThemeQuery = filter.themeQuery.trim().length > 0;
     const hasSelectedThemes = filter.themes.length > 0;
@@ -1496,6 +1667,14 @@ export class CardSearchEngine {
     const colorMasks = this.colorMasks;
     const ciMasks = this.ciMasks;
     const rarityMasks = wantedRarityMask !== 0 ? this.ensureRarityMasks() : null;
+    const ptIndex = hasPtFilter ? this.ensurePowerToughnessIndex() : null;
+    const producedManaMasks =
+      wantedProducedManaMask !== 0 ? this.ensureProducedManaMasks() : null;
+    const supertypeLayoutMasks = hasSupertypeLayoutFilter
+      ? this.ensureSupertypeLayoutMasks()
+      : null;
+    const keywordsLowerByIndex =
+      wantedKeywords.length > 0 ? this.ensureKeywordsLowerIndex() : null;
     const typeMasks = this.typeMasks;
     const roleMasks = this.roleMasks;
     const themeMaskLos = this.themeMaskLos;
@@ -1606,6 +1785,42 @@ export class CardSearchEngine {
 
       if (wantedTypeMask !== 0 && (typeMasks[i]! & wantedTypeMask) === 0) continue;
       if (rarityMasks !== null && (rarityMasks[i]! & wantedRarityMask) === 0) continue;
+      if (
+        producedManaMasks !== null &&
+        (producedManaMasks[i]! & wantedProducedManaMask) !== wantedProducedManaMask
+      ) {
+        continue;
+      }
+      if (supertypeLayoutMasks !== null) {
+        const slMask = supertypeLayoutMasks[i]!;
+        if (wantedSupertypeMask !== 0 && (slMask & wantedSupertypeMask) !== wantedSupertypeMask) {
+          continue;
+        }
+        if (wantedLayoutMask !== 0 && (slMask & wantedLayoutMask) === 0) {
+          continue;
+        }
+      }
+      if (ptIndex !== null) {
+        const f0Match = faceMatchesPowerToughness(
+          ptIndex.face0Power[i]!,
+          ptIndex.face0Toughness[i]!,
+          pMin,
+          pMax,
+          tMin,
+          tMax,
+        );
+        if (!f0Match) {
+          const f1Match = faceMatchesPowerToughness(
+            ptIndex.face1Power[i]!,
+            ptIndex.face1Toughness[i]!,
+            pMin,
+            pMax,
+            tMin,
+            tMax,
+          );
+          if (!f1Match) continue;
+        }
+      }
 
       // 2. Role filter (AND semantics via bitmasks)
       const roleMask = roleMasks[i]!;
@@ -1638,6 +1853,31 @@ export class CardSearchEngine {
             }
           }
           if (!anySubtypeMatch) continue;
+        }
+      }
+
+      // 3b. Keyword filter (OR default or AND semantics across selected keywords)
+      if (keywordsLowerByIndex !== null) {
+        const cardKeywords = keywordsLowerByIndex[i];
+        if (!cardKeywords) continue;
+        if (matchAllKeywords) {
+          let allKeywordsMatch = true;
+          for (let k = 0; k < wantedKeywords.length; k++) {
+            if (!cardKeywords.includes(wantedKeywords[k]!)) {
+              allKeywordsMatch = false;
+              break;
+            }
+          }
+          if (!allKeywordsMatch) continue;
+        } else {
+          let anyKeywordMatch = false;
+          for (let k = 0; k < wantedKeywords.length; k++) {
+            if (cardKeywords.includes(wantedKeywords[k]!)) {
+              anyKeywordMatch = true;
+              break;
+            }
+          }
+          if (!anyKeywordMatch) continue;
         }
       }
 
@@ -1803,6 +2043,10 @@ export class CardSearchEngine {
         useSynergySort ||
         effectiveSortDirection !== 'desc')
     ) {
+      const sortPtIndex =
+        effectiveSortBy === 'power' || effectiveSortBy === 'toughness'
+          ? this.ensurePowerToughnessIndex()
+          : null;
       const cmp = (idxA: number, idxB: number): number =>
         compareCardIndices(
           idxA,
@@ -1812,6 +2056,7 @@ export class CardSearchEngine {
           hasSynergyScores,
           effectiveSortBy,
           effectiveSortDirection,
+          sortPtIndex,
         );
 
       if (endIdx <= TOP_K_HEAP_LIMIT && totalMatches > endIdx * 4) {

@@ -131,6 +131,7 @@ export function App() {
   const {
     syncStatus,
     availableSubtypes,
+    availableKeywords,
     filter,
     searchResult,
     isSearching,
@@ -1474,6 +1475,7 @@ export function App() {
           <FilterSidebar
             filter={filter}
             availableSubtypes={availableSubtypes}
+            availableKeywords={availableKeywords}
             commanders={deck.commanders}
             collections={collectionsState.collections}
             mobileOpen={mobileFiltersOpen}

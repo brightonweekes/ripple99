@@ -1,5 +1,66 @@
 export type ManaColor = 'W' | 'U' | 'B' | 'R' | 'G';
 
+export type ManaProducedSymbol = ManaColor | 'C';
+
+export const MANA_PRODUCED_SYMBOLS: readonly ManaProducedSymbol[] = [
+  'W',
+  'U',
+  'B',
+  'R',
+  'G',
+  'C',
+] as const;
+
+const MANA_PRODUCED_SET = new Set<string>(MANA_PRODUCED_SYMBOLS);
+
+export function parseProducedManaDisk(raw?: string): ManaProducedSymbol[] | undefined {
+  if (!raw) return undefined;
+  const out: ManaProducedSymbol[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]!;
+    if (MANA_PRODUCED_SET.has(ch) && !out.includes(ch as ManaProducedSymbol)) {
+      out.push(ch as ManaProducedSymbol);
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+export function resolveCardProducedMana(card: {
+  producedMana?: ManaProducedSymbol[];
+  pm?: string;
+}): ManaProducedSymbol[] | undefined {
+  if (card.producedMana && card.producedMana.length > 0) return card.producedMana;
+  return parseProducedManaDisk(card.pm);
+}
+
+/**
+ * Resolves a card's displayable Power/Toughness string (e.g. `"3/4"` or `"1/4 // 4/4"`).
+ * Works across single-faced cards (hydrated or disk-compact) and multi-faced cards.
+ */
+export function formatCardPowerToughness(card: {
+  power?: string;
+  toughness?: string;
+  p?: string;
+  t?: string;
+  faces?: readonly Pick<CardFace, 'power' | 'toughness'>[];
+}): string | null {
+  if (card.faces && card.faces.length > 0) {
+    const parts: string[] = [];
+    for (const face of card.faces) {
+      if (face.power !== undefined && face.toughness !== undefined) {
+        parts.push(`${face.power}/${face.toughness}`);
+      }
+    }
+    if (parts.length > 0) return parts.join(' // ');
+  }
+  const power = card.power ?? card.p;
+  const toughness = card.toughness ?? card.t;
+  if (power !== undefined && toughness !== undefined) {
+    return `${power}/${toughness}`;
+  }
+  return null;
+}
+
 export type CardRarity = 'common' | 'uncommon' | 'rare' | 'mythic';
 
 export const CARD_RARITIES: readonly CardRarity[] = [
@@ -83,6 +144,9 @@ export interface CompactCard {
   oracleText: string;
   colors: ManaColor[];
   colorIdentity: ManaColor[];
+  producedMana?: ManaProducedSymbol[];
+  power?: string;
+  toughness?: string;
   keywords: string[];
   edhrecRank: number | null;
   priceUsd: number | null;
@@ -210,12 +274,22 @@ export function deriveArtCropImageUrl(imageNormal: string): string {
 
 /**
  * Compact on-disk representation of a card in `cards.min.json`
- * (`artCrop` omitted and `imageSmall` omitted when derivable from `imageNormal`).
+ * (`artCrop` omitted, `imageSmall` omitted when derivable from `imageNormal`,
+ * `rarity` -> `r`, `power`/`toughness` -> `p`/`t`, `producedMana` -> `pm`).
  */
-export type SerializedCompactCard = Omit<CompactCard, 'imageSmall' | 'artCrop' | 'rarity'> & {
+export type SerializedCompactCard = Omit<
+  CompactCard,
+  'imageSmall' | 'artCrop' | 'rarity' | 'power' | 'toughness' | 'producedMana'
+> & {
   imageSmall?: string;
   rarity?: CardRarity;
   r?: CompactDiskRarity;
+  power?: string;
+  toughness?: string;
+  p?: string;
+  t?: string;
+  producedMana?: ManaProducedSymbol[];
+  pm?: string;
 };
 
 /**
@@ -228,6 +302,21 @@ export function compactCardForDisk(card: CompactCard): SerializedCompactCard {
     copy.r = RARITY_TO_DISK[card.rarity];
   }
   delete copy.rarity;
+  const hasFacePT = Boolean(
+    card.faces && card.faces.some((f) => f.power !== undefined || f.toughness !== undefined),
+  );
+  if (!hasFacePT && card.power !== undefined) {
+    copy.p = card.power;
+  }
+  if (!hasFacePT && card.toughness !== undefined) {
+    copy.t = card.toughness;
+  }
+  delete copy.power;
+  delete copy.toughness;
+  if (card.producedMana && card.producedMana.length > 0) {
+    copy.pm = card.producedMana.join('');
+  }
+  delete copy.producedMana;
   if (!card.rEn) {
     delete copy.rEn;
   }
@@ -268,12 +357,16 @@ export function hydrateCompactCard(raw: SerializedCompactCard): CompactCard {
     typeof raw.rPay !== 'number' ||
     typeof raw.rFlg !== 'number';
   const needsRarityHydration = raw.r !== undefined;
+  const needsPowerToughnessHydration = raw.p !== undefined || raw.t !== undefined;
+  const needsProducedManaHydration = raw.pm !== undefined;
 
   if (
     !needsFrontSmall &&
     !needsFaceSmall &&
     !needsRippleFields &&
     !needsRarityHydration &&
+    !needsPowerToughnessHydration &&
+    !needsProducedManaHydration &&
     typeof raw.imageSmall === 'string'
   ) {
     return raw as CompactCard;
@@ -288,8 +381,11 @@ export function hydrateCompactCard(raw: SerializedCompactCard): CompactCard {
       )
     : faces;
 
-  const { r: diskRarity, ...rest } = raw;
+  const { r: diskRarity, p: diskPower, t: diskToughness, pm: diskProducedMana, ...rest } = raw;
   const rarity = raw.rarity ?? (diskRarity ? DISK_TO_RARITY[diskRarity] : undefined);
+  const power = raw.power ?? diskPower;
+  const toughness = raw.toughness ?? diskToughness;
+  const producedMana = raw.producedMana ?? parseProducedManaDisk(diskProducedMana);
 
   return {
     ...rest,
@@ -298,6 +394,9 @@ export function hydrateCompactCard(raw: SerializedCompactCard): CompactCard {
     rPay: raw.rPay ?? 0,
     rFlg: raw.rFlg ?? 0,
     ...(rarity ? { rarity } : {}),
+    ...(power !== undefined ? { power } : {}),
+    ...(toughness !== undefined ? { toughness } : {}),
+    ...(producedMana ? { producedMana } : {}),
     ...(hydratedFaces ? { faces: hydratedFaces } : {}),
   };
 }

@@ -10,7 +10,13 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
-import { PARTNER_TYPE_LABELS, RARITY_BY_ID, ROLE_BY_ID } from '../config/searchConfig.js';
+import {
+  PARTNER_TYPE_LABELS,
+  RARITY_BY_ID,
+  ROLE_BY_ID,
+  SUPERTYPE_LAYOUT_BY_ID,
+} from '../config/searchConfig.js';
+import { formatNumericRangeLabel } from '../search/advancedFilters.js';
 import { formatCmcEqualValues } from '../search/cmcFilter.js';
 import { formatRippleThemeLabel, RIPPLE_MODE_META } from '../search/rippleEngine.js';
 import type { ViewMode } from '../types/deck.js';
@@ -61,6 +67,10 @@ function getSortDirectionLabel(
       return sortDirection === 'asc' ? 'Low to high' : 'High to low';
     case 'price':
       return sortDirection === 'asc' ? 'Low to high' : 'High to low';
+    case 'power':
+      return sortDirection === 'desc' ? 'Highest power first' : 'Lowest power first';
+    case 'toughness':
+      return sortDirection === 'desc' ? 'Highest toughness first' : 'Lowest toughness first';
     case 'name':
       return sortDirection === 'asc' ? 'A to Z' : 'Z to A';
   }
@@ -270,6 +280,82 @@ export function ActiveFilterBar({
     });
   }
 
+  const powerRangeLabel = formatNumericRangeLabel('Power', filter.powerMin, filter.powerMax);
+  if (powerRangeLabel) {
+    chips.push({
+      key: 'power-range',
+      label: powerRangeLabel,
+      onRemove: () => onUpdateFilter({ powerMin: null, powerMax: null }),
+    });
+  }
+
+  const toughnessRangeLabel = formatNumericRangeLabel(
+    'Toughness',
+    filter.toughnessMin,
+    filter.toughnessMax,
+  );
+  if (toughnessRangeLabel) {
+    chips.push({
+      key: 'toughness-range',
+      label: toughnessRangeLabel,
+      onRemove: () => onUpdateFilter({ toughnessMin: null, toughnessMax: null }),
+    });
+  }
+
+  const selectedKeywords = filter.keywords ?? [];
+  for (const kw of selectedKeywords) {
+    chips.push({
+      key: `kw-${kw}`,
+      label: `Keyword: ${kw}`,
+      onRemove: () => {
+        const nextKeywords = selectedKeywords.filter((k) => k !== kw);
+        onUpdateFilter({
+          keywords: nextKeywords,
+          ...(nextKeywords.length === 0 ? { keywordMatchMode: 'or' } : {}),
+        });
+      },
+    });
+  }
+
+  if ((filter.keywordMatchMode ?? 'or') === 'and' && selectedKeywords.length >= 2) {
+    chips.push({
+      key: 'keywordMatchMode',
+      label: 'Keywords: All',
+      onRemove: () => onUpdateFilter({ keywordMatchMode: 'or' }),
+    });
+  }
+
+  const producedMana = filter.producedMana ?? [];
+  if (producedMana.length > 0) {
+    chips.push({
+      key: 'produced-mana',
+      label: `Produces: ${producedMana.join('')}`,
+      content: (
+        <span className="inline-flex items-center gap-1">
+          <span>Produces:</span>
+          <span className="inline-flex items-center gap-0.5">
+            {producedMana.map((sym) => (
+              <ManaSymbolBadge key={sym} symbol={sym} size="xs" />
+            ))}
+          </span>
+        </span>
+      ),
+      onRemove: () => onUpdateFilter({ producedMana: [] }),
+    });
+  }
+
+  for (const sl of filter.supertypeLayouts ?? []) {
+    const meta = SUPERTYPE_LAYOUT_BY_ID[sl];
+    chips.push({
+      key: `sl-${sl}`,
+      label: meta?.shortLabel ?? sl,
+      onRemove: () =>
+        onUpdateFilter({
+          supertypeLayouts: (filter.supertypeLayouts ?? []).filter((item) => item !== sl),
+        }),
+    });
+  }
+
   const activeSidebarFilterCount = chips.filter((chip) => chip.key !== 'query').length;
   const hasActiveRipple = Boolean(
     filter.themeQuery.trim() ||
@@ -367,6 +453,8 @@ export function ActiveFilterBar({
                 <option value="synergy">Sort: Ripple Score</option>
                 <option value="cmc">Sort: Mana Value</option>
                 <option value="price">Sort: Price</option>
+                <option value="power">Sort: Power</option>
+                <option value="toughness">Sort: Toughness</option>
                 <option value="name">Sort: Alphabetical</option>
               </select>
 

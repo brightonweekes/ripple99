@@ -65,11 +65,21 @@ describe('Catalog Sort Dropdown & Reverse Order', () => {
       html.matchAll(/<option value="([^"]+)"[^>]*>/g),
       (m) => m[1],
     );
-    expect(optionValues).toEqual(['edhrec', 'synergy', 'cmc', 'price', 'name']);
+    expect(optionValues).toEqual([
+      'edhrec',
+      'synergy',
+      'cmc',
+      'price',
+      'power',
+      'toughness',
+      'name',
+    ]);
     expect(html).toContain('Sort: EDHREC / Ripple');
     expect(html).toContain('Sort: Ripple Score');
     expect(html).toContain('Sort: Mana Value');
     expect(html).toContain('Sort: Price');
+    expect(html).toContain('Sort: Power');
+    expect(html).toContain('Sort: Toughness');
     expect(html).toContain('Sort: Alphabetical');
     expect(html).not.toContain('Low → High');
     expect(html).not.toContain('High → Low');
@@ -120,11 +130,27 @@ describe('Catalog Sort Dropdown & Reverse Order', () => {
     expect(cmcDefault).toContain('data-sort-direction="asc"');
     expect(cmcDefault).toContain('aria-pressed="false"');
     expect(cmcDefault).toContain('aria-label="Reverse sort order (Low to high)"');
+
+    const powerDefault = renderFilterBar({ sortBy: 'power' });
+    expect(powerDefault).toContain('data-sort-direction="desc"');
+    expect(powerDefault).toContain('aria-pressed="false"');
+    expect(powerDefault).toContain('aria-label="Reverse sort order (Highest power first)"');
+
+    const powerReversed = renderFilterBar({ sortBy: 'power', sortDirection: 'asc' });
+    expect(powerReversed).toContain('data-sort-direction="asc"');
+    expect(powerReversed).toContain('aria-pressed="true"');
+    expect(powerReversed).toContain('aria-label="Reverse sort order (Lowest power first)"');
+
+    const toughnessDefault = renderFilterBar({ sortBy: 'toughness' });
+    expect(toughnessDefault).toContain('data-sort-direction="desc"');
+    expect(toughnessDefault).toContain('aria-label="Reverse sort order (Highest toughness first)"');
   });
 
   it('resolves default sort directions consistently and reverses every sort mode in CardSearchEngine', () => {
     expect(getDefaultSortDirection('edhrec')).toBe('desc');
     expect(getDefaultSortDirection('synergy')).toBe('desc');
+    expect(getDefaultSortDirection('power')).toBe('desc');
+    expect(getDefaultSortDirection('toughness')).toBe('desc');
     expect(getDefaultSortDirection('cmc')).toBe('asc');
     expect(getDefaultSortDirection('price')).toBe('asc');
     expect(getDefaultSortDirection('name')).toBe('asc');

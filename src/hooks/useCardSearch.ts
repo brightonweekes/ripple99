@@ -23,6 +23,7 @@ export interface ResolvedCardsMap {
 export interface UseCardSearchReturn {
   syncStatus: SyncStatusPayload;
   availableSubtypes: readonly string[];
+  availableKeywords: readonly string[];
   filter: SearchFilter;
   searchResult: SearchResponsePayload | null;
   isSearching: boolean;
@@ -89,6 +90,7 @@ const INITIAL_SYNC_STATUS: SyncStatusPayload = {
 export function useCardSearch(): UseCardSearchReturn {
   const [syncStatus, setSyncStatus] = useState<SyncStatusPayload>(INITIAL_SYNC_STATUS);
   const [availableSubtypes, setAvailableSubtypes] = useState<readonly string[]>([]);
+  const [availableKeywords, setAvailableKeywords] = useState<readonly string[]>([]);
   const [filter, setFilter] = useState<SearchFilter>(DEFAULT_SEARCH_FILTER);
   const [searchResult, setSearchResult] = useState<SearchResponsePayload | null>(null);
   const [isSearching, setIsSearching] = useState<boolean>(false);
@@ -169,6 +171,8 @@ export function useCardSearch(): UseCardSearchReturn {
         setSyncStatus(msg.payload);
       } else if (msg.type === 'CATALOG_SUBTYPES') {
         setAvailableSubtypes(msg.subtypes);
+      } else if (msg.type === 'CATALOG_KEYWORDS') {
+        setAvailableKeywords(msg.keywords);
       } else if (msg.type === 'SEARCH_RESULT') {
         if (msg.payload.requestId >= latestAppliedIdRef.current) {
           latestAppliedIdRef.current = msg.payload.requestId;
@@ -296,7 +300,11 @@ export function useCardSearch(): UseCardSearchReturn {
           !options?.immediate &&
           (patch.query !== undefined ||
             patch.themeQuery !== undefined ||
-            patch.maxPriceUsd !== undefined);
+            patch.maxPriceUsd !== undefined ||
+            patch.powerMin !== undefined ||
+            patch.powerMax !== undefined ||
+            patch.toughnessMin !== undefined ||
+            patch.toughnessMax !== undefined);
 
         if (isTextEdit) {
           debounceTimerRef.current = setTimeout(() => {
@@ -462,6 +470,7 @@ export function useCardSearch(): UseCardSearchReturn {
   return {
     syncStatus,
     availableSubtypes,
+    availableKeywords,
     filter,
     searchResult,
     isSearching,

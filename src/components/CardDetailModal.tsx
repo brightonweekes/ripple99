@@ -24,7 +24,11 @@ import {
   getCombinedColorIdentity,
 } from '../search/commanderRules.js';
 import { getSynergyReasonBadgeClass } from '../search/rippleEngine.js';
-import type { CompactCard, FunctionalRole } from '../types/card.js';
+import {
+  formatCardPowerToughness,
+  type CompactCard,
+  type FunctionalRole,
+} from '../types/card.js';
 import type {
   BudgetSwapCandidate,
   BudgetSwapScanRequest,
@@ -170,6 +174,8 @@ export function CardDetailModal({
     card.priceUsd !== null &&
     card.priceUsd >= 1.5 &&
     !isBasicLandCard(card);
+
+  const ptLabel = formatCardPowerToughness(card);
 
   const tagGroupCount =
     (card.roles.length > 0 ? 1 : 0) +
@@ -404,6 +410,16 @@ export function CardDetailModal({
             <span className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 font-mono text-slate-300">
               MV {card.cmc}
             </span>
+
+            {ptLabel && (
+              <span
+                data-testid="card-detail-pt-badge"
+                title="Power / Toughness"
+                className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 font-mono font-semibold text-slate-200"
+              >
+                P/T {ptLabel}
+              </span>
+            )}
 
             <span className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 font-mono text-slate-300">
               {card.priceUsd !== null ? `$${card.priceUsd.toFixed(2)}` : 'Price N/A'}

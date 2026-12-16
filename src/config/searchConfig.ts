@@ -1,4 +1,5 @@
 import type { CardRarity, FunctionalRole, ManaColor, PartnerCategory } from '../types/card.js';
+import type { SupertypeLayoutFilter } from '../types/search.js';
 
 export interface RoleMetadata {
   id: FunctionalRole;
@@ -677,3 +678,84 @@ export const PARTNER_TYPE_LABELS: Readonly<Record<PartnerCategory, string>> = {
   'doctors-companion': "Doctor's Companion",
   'time-lord-doctor': 'Time Lord Doctor',
 };
+
+export const POPULAR_KEYWORDS: readonly string[] = [
+  'Flying',
+  'Flash',
+  'Haste',
+  'Deathtouch',
+  'Lifelink',
+  'Trample',
+  'Vigilance',
+  'Menace',
+  'First strike',
+  'Double strike',
+  'Indestructible',
+  'Hexproof',
+  'Ward',
+  'Reach',
+  'Defender',
+  'Cascade',
+  'Convoke',
+  'Cycling',
+  'Equip',
+  'Kicker',
+  'Mill',
+  'Prowess',
+  'Scry',
+  'Surveil',
+  'Toxic',
+  'Transform',
+] as const;
+
+export interface SupertypeLayoutMetadata {
+  id: SupertypeLayoutFilter;
+  label: string;
+  shortLabel: string;
+  group: 'supertype' | 'layout';
+  description: string;
+}
+
+export const SUPERTYPE_LAYOUT_METADATA: readonly SupertypeLayoutMetadata[] = [
+  {
+    id: 'legendary',
+    label: 'Legendary',
+    shortLabel: 'Legendary',
+    group: 'supertype',
+    description: 'Cards with the Legendary supertype',
+  },
+  {
+    id: 'snow',
+    label: 'Snow',
+    shortLabel: 'Snow',
+    group: 'supertype',
+    description: 'Cards with the Snow supertype',
+  },
+  {
+    id: 'double-faced',
+    label: 'Double-Faced / MDFC',
+    shortLabel: 'Double-Faced',
+    group: 'layout',
+    description: 'Transforming, modal double-faced, and meld cards',
+  },
+  {
+    id: 'split-adventure',
+    label: 'Split / Adventure',
+    shortLabel: 'Split / Adventure',
+    group: 'layout',
+    description: 'Split cards and Adventure cards',
+  },
+  {
+    id: 'saga',
+    label: 'Saga',
+    shortLabel: 'Saga',
+    group: 'layout',
+    description: 'Enchantment Sagas (including transforming Sagas)',
+  },
+] as const;
+
+export const SUPERTYPE_LAYOUT_BY_ID: Readonly<
+  Record<SupertypeLayoutFilter, SupertypeLayoutMetadata>
+> = Object.fromEntries(
+  SUPERTYPE_LAYOUT_METADATA.map((item) => [item.id, item]),
+) as Record<SupertypeLayoutFilter, SupertypeLayoutMetadata>;

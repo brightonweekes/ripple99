@@ -4,22 +4,39 @@ import type {
   DataManifest,
   FunctionalRole,
   ManaColor,
+  ManaProducedSymbol,
   PartnerCategory,
 } from './card.js';
 
 export type ColorMatchMode = 'identity-lock' | 'exact' | 'include' | 'at-most';
 export type SubtypeMatchMode = 'or' | 'and';
+export type KeywordMatchMode = 'or' | 'and';
+export type SupertypeLayoutFilter =
+  | 'legendary'
+  | 'snow'
+  | 'double-faced'
+  | 'split-adventure'
+  | 'saga';
 export type CmcOperator = '=' | '<=' | '>=' | '<' | '>';
 export type RippleMode = 'all' | 'enablers' | 'payoffs' | 'hidden-gems';
 export type CollectionFilterMode = 'off' | 'in' | 'not-in';
 export type CommanderAnalyzerMode = 'owned-commanders' | 'discover-unowned';
-export type SortOption = 'edhrec' | 'synergy' | 'cmc' | 'price' | 'name';
+export type SortOption =
+  | 'edhrec'
+  | 'synergy'
+  | 'cmc'
+  | 'price'
+  | 'name'
+  | 'power'
+  | 'toughness';
 export type SortDirection = 'asc' | 'desc';
 
 export function getDefaultSortDirection(sortBy: SortOption): SortDirection {
   switch (sortBy) {
     case 'edhrec':
     case 'synergy':
+    case 'power':
+    case 'toughness':
       return 'desc';
     case 'cmc':
     case 'price':
@@ -60,6 +77,14 @@ export interface SearchFilter {
   maxPriceUsd: number | null;
   collectionFilterMode?: CollectionFilterMode;
   collectionIds?: string[];
+  powerMin?: number | null;
+  powerMax?: number | null;
+  toughnessMin?: number | null;
+  toughnessMax?: number | null;
+  keywords?: string[];
+  keywordMatchMode?: KeywordMatchMode;
+  producedMana?: ManaProducedSymbol[];
+  supertypeLayouts?: SupertypeLayoutFilter[];
   sortBy: SortOption;
   sortDirection?: SortDirection;
   page: number;
@@ -94,6 +119,14 @@ export const DEFAULT_SEARCH_FILTER: SearchFilter = {
   maxPriceUsd: null,
   collectionFilterMode: 'off',
   collectionIds: [],
+  powerMin: null,
+  powerMax: null,
+  toughnessMin: null,
+  toughnessMax: null,
+  keywords: [],
+  keywordMatchMode: 'or',
+  producedMana: [],
+  supertypeLayouts: [],
   sortBy: 'edhrec',
   page: 1,
   pageSize: CATALOG_BATCH_SIZE,
@@ -247,6 +280,7 @@ export type WorkerRequestMessage =
 export type WorkerResponseMessage =
   | { type: 'SYNC_STATUS'; payload: SyncStatusPayload }
   | { type: 'CATALOG_SUBTYPES'; subtypes: string[] }
+  | { type: 'CATALOG_KEYWORDS'; keywords: string[] }
   | { type: 'SEARCH_RESULT'; payload: SearchResponsePayload }
   | { type: 'SEARCH_CHUNK_RESULT'; payload: SearchChunkResponsePayload }
   | { type: 'ONEOFF_SEARCH_RESULT'; payload: SearchResponsePayload }

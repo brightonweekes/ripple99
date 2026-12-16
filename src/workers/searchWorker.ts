@@ -203,6 +203,11 @@ export class SearchWorkerController {
         subtypes: [...nextEngine.getAvailableSubtypes()],
       });
 
+      this.post({
+        type: 'CATALOG_KEYWORDS',
+        keywords: [...nextEngine.getAvailableKeywords()],
+      });
+
       const oneOffsToRun = this.pendingOneOffSearches;
       this.pendingOneOffSearches = [];
       for (const req of oneOffsToRun) {

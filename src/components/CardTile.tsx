@@ -2,7 +2,7 @@ import { Check, Crown, FlipHorizontal2, Minus, Plus, Users } from 'lucide-react'
 import { memo, useState } from 'react';
 import { ROLE_BY_ID, THEME_BY_ID } from '../config/searchConfig.js';
 import { getSynergyReasonBadgeClass } from '../search/rippleEngine.js';
-import type { CompactCard } from '../types/card.js';
+import { formatCardPowerToughness, type CompactCard } from '../types/card.js';
 import type { ViewMode } from '../types/deck.js';
 import type { ScoredCardMatch } from '../types/search.js';
 import { ManaCostDisplay, OracleTextDisplay } from './ManaSymbol.js';
@@ -139,6 +139,7 @@ export const CardTile = memo(function CardTile({
   );
 
   if (viewMode === 'detailed') {
+    const ptLabel = formatCardPowerToughness(card);
     return (
       <article
         onClick={() => onInspect(match)}
@@ -181,6 +182,15 @@ export const CardTile = memo(function CardTile({
             </div>
             <div className="flex items-center gap-2">
               <ManaCostDisplay manaCost={card.manaCost} size="sm" />
+              {ptLabel && (
+                <span
+                  data-testid="card-tile-pt-badge"
+                  title="Power / Toughness"
+                  className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-200"
+                >
+                  {ptLabel}
+                </span>
+              )}
               <span className="font-mono text-xs text-slate-300">
                 {card.priceUsd !== null ? `$${card.priceUsd.toFixed(2)}` : '—'}
               </span>
