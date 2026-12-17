@@ -101,7 +101,12 @@ describe('DeckWorkspace — Studio Command Zone & Mana Curve responsive space fi
     );
     expect(commandZoneMatch).not.toBeNull();
     expect(commandZoneMatch![0]).toContain('flex flex-col');
-    expect(commandZoneMatch![1]).toContain('flex flex-1 flex-wrap');
+    expect(commandZoneMatch![1]).toContain('<button type="button"');
+    expect(commandZoneMatch![1]).toContain('flex w-full flex-1');
+    expect(commandZoneMatch![1]).toContain(
+      'Click anywhere in this box to select a commander and begin',
+    );
+    expect(commandZoneMatch![1]).not.toContain('Choose Commander');
 
     const manaCurveMatch = html.match(
       /<section[^>]*data-testid="studio-mana-curve"[^>]*>([\s\S]*?)<\/section>/,

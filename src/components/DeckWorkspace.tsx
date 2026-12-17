@@ -804,19 +804,13 @@ export function DeckWorkspace({
           </div>
 
           {deck.commanders.length === 0 ? (
-            <div className="flex flex-1 flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-slate-700 bg-slate-950/50 p-4 text-xs text-slate-400">
-              <span>
-                Select a Legendary Commander in Catalog Search (or paste a list with Import) to lock
-                your color identity.
-              </span>
-              <button
-                type="button"
-                onClick={onChooseCommander}
-                className="rounded-lg bg-amber-500/20 px-3 py-1.5 font-semibold text-amber-200 ring-1 ring-amber-400/40 hover:bg-amber-500/30"
-              >
-                Choose Commander
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={onChooseCommander}
+              className="flex w-full flex-1 cursor-pointer items-center justify-center rounded-xl border border-dashed border-slate-700 bg-slate-950/50 p-4 text-center text-xs text-slate-400 transition hover:border-amber-400/50 hover:bg-amber-500/10 hover:text-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60"
+            >
+              <span>Click anywhere in this box to select a commander and begin</span>
+            </button>
           ) : (
             <div
               className={`grid flex-1 auto-rows-fr gap-3 ${
