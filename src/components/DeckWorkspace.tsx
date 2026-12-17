@@ -809,7 +809,7 @@ export function DeckWorkspace({
               onClick={onChooseCommander}
               className="flex w-full flex-1 cursor-pointer items-center justify-center rounded-xl border border-dashed border-slate-700 bg-slate-950/50 p-4 text-center text-xs text-slate-400 transition hover:border-amber-400/50 hover:bg-amber-500/10 hover:text-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60"
             >
-              <span>Click anywhere in this box to select a commander and begin</span>
+              <span>Click anywhere in this box to select a commander.</span>
             </button>
           ) : (
             <div
